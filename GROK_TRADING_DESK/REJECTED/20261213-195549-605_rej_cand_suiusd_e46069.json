@@ -1,0 +1,13 @@
+{
+  "id": "rej_cand_suiusd_e46069",
+  "candidateId": "cand_suiusd_e46069",
+  "asset": "SUI-USD",
+  "timestamp": "2026-12-13T19:55:49.598Z",
+  "rejectedBy": "SKEPTIC",
+  "verdict": "CHALLENGED",
+  "reason": "CHALLENGED: more evidence required on contradictions.",
+  "observedSignal": "Cross-venue price dislocation of 15.43 bps across 4 approved venues ($0.5831 median)",
+  "failedChecks": [
+    "contradictions: Conflicting evidence undermines conviction; requires additional proof."
+  ]
+}

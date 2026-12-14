@@ -1,0 +1,13 @@
+{
+  "id": "rej_cand_btcusd_b0f049",
+  "candidateId": "cand_btcusd_b0f049",
+  "asset": "BTC-USD",
+  "timestamp": "2026-12-14T01:58:59.732Z",
+  "rejectedBy": "SKEPTIC",
+  "verdict": "CHALLENGED",
+  "reason": "CHALLENGED: more evidence required on contradictions.",
+  "observedSignal": "Active spot regime check: -1.31% 24h, 7.86 bps cross-venue basis, 0.00 bps best spread",
+  "failedChecks": [
+    "contradictions: Conflicting evidence undermines conviction; requires additional proof."
+  ]
+}

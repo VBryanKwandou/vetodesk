@@ -1,0 +1,20 @@
+{
+  "id": "cand_linkusd_6cab33",
+  "asset": "LINK-USD",
+  "timestamp": "2026-12-13T19:55:49.380Z",
+  "observedSignal": "Cross-venue price dislocation of 11.71 bps across 4 approved venues ($7.2415 median)",
+  "originalSource": "COINBASE ($7.243) | KRAKEN ($7.2385) | BINANCE ($7.247) | COINGECKO ($7.24)",
+  "whySetupMatters": "Inter-exchange divergence above 8 bps indicates temporary orderflow imbalance that either converges or precedes directional continuation.",
+  "signalValidUntil": "2026-12-13T20:10:49.380Z",
+  "signalTtlMinutes": 15,
+  "suggestedDirection": "LONG",
+  "metrics": {
+    "medianPrice": 7.2415,
+    "crossVenueBasisBps": 11.71,
+    "compositeSpreadBps": 1.38,
+    "aggregateVolume24hUsd": 91785625,
+    "change24hPct": 1,
+    "liveVenueCount": 4
+  },
+  "stage": "SCOUT"
+}

@@ -1,0 +1,58 @@
+{
+  "id": "skp_suiusd_cd59fe",
+  "candidateId": "cand_suiusd_e46069",
+  "researchId": "res_suiusd_8fcc5b",
+  "asset": "SUI-USD",
+  "timestamp": "2026-12-13T19:55:49.589Z",
+  "verdict": "CHALLENGED",
+  "summary": "CHALLENGED: more evidence required on contradictions.",
+  "checks": {
+    "staleData": {
+      "passed": true,
+      "detail": "4 live venues within 0s age limit.",
+      "metricValue": "0s / 4v"
+    },
+    "thinLiquidity": {
+      "passed": true,
+      "detail": "24h volume $116.9M meets $50M floor.",
+      "metricValue": "$116.9M"
+    },
+    "abnormalSpreads": {
+      "passed": true,
+      "detail": "Composite spread 1.71 bps <= 45 bps ceiling.",
+      "metricValue": "1.71 bps"
+    },
+    "excessiveSlippage": {
+      "passed": true,
+      "detail": "Estimated slippage 6.17 bps <= 30 bps max.",
+      "metricValue": "6.17 bps"
+    },
+    "connectedWallets": {
+      "passed": true,
+      "detail": "Orderflow distributed across 3 exchanges (max share 71.6%).",
+      "metricValue": "71.6% max share"
+    },
+    "manipulationRisk": {
+      "passed": true,
+      "detail": "Cross-venue basis 15.43 bps within normal arbitrage band.",
+      "metricValue": "15.43 bps basis"
+    },
+    "circularEvidence": {
+      "passed": true,
+      "detail": "Verified across 4 independent feeds (coinbase, kraken, binance, coingecko).",
+      "metricValue": "4 feeds"
+    },
+    "contradictions": {
+      "passed": false,
+      "detail": "Conflicting evidence undermines conviction; requires additional proof.",
+      "metricValue": "2 pro / 2 con"
+    },
+    "catalystsPricedIn": {
+      "passed": true,
+      "detail": "24h move (+0.46%) not yet exhausted.",
+      "metricValue": "0.46% 24h"
+    }
+  },
+  "estimatedSlippageBps": 6.17,
+  "stage": "SKEPTIC"
+}

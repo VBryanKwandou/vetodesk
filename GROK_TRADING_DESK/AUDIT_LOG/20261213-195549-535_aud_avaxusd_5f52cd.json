@@ -1,0 +1,33 @@
+{
+  "id": "aud_avaxusd_5f52cd",
+  "timestamp": "2026-12-13T19:55:49.525Z",
+  "asset": "AVAX-USD",
+  "eventType": "SKEPTIC_CHALLENGED",
+  "originalSignal": "Cross-venue price dislocation of 17.23 bps across 4 approved venues ($5.8035 median)",
+  "evidenceUsed": [
+    "coinbase: last=$5.804, bid=$5.805, ask=$5.807, vol24h=$1,403,684",
+    "kraken: last=$5.803, bid=$5.804, ask=$5.806, vol24h=$578,601",
+    "binance: last=$5.81, bid=$5.809, ask=$5.81, vol24h=$5,067,924",
+    "coingecko: last=$5.8, bid=$5.8, ask=$5.8, vol24h=$84,739,609"
+  ],
+  "agentDecisions": {
+    "scout": "Surfaced cand_avaxusd_2b3208",
+    "analyst": "SUPPORTED: LONG AVAX-USD spot continuation anchored at $5.8035 backed by 4-venue price consensus and $84.7M 24h turnover.",
+    "skeptic": "CHALLENGED: CHALLENGED: more evidence required on contradictions."
+  },
+  "riskLimits": {
+    "maxRiskPerTradeUsd": 500,
+    "dailyLossLimitUsd": 1500,
+    "maxTotalExposureUsd": 15000,
+    "leverageForbidden": true,
+    "remainingDailyRiskUsd": 1500
+  },
+  "approvalStatus": "BLOCKED_BY_SKEPTIC",
+  "executionResult": "NO_TRADE",
+  "finalOutcome": "HALTED_CHALLENGED_AT_SKEPTIC",
+  "failedAssumptions": [
+    "contradictions: Conflicting evidence undermines conviction; requires additional proof."
+  ],
+  "whatShouldBlockNextTime": "Block when contradictions: Conflicting evidence undermines conviction; requires additional proof..",
+  "entryHash": "0deed8266298b180be90cb8e68e1ddd4d04ed736f90c6e9fd6f1ea5ff0b9f5c3"
+}

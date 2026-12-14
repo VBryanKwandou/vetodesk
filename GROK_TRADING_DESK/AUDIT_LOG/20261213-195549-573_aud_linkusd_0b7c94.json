@@ -1,0 +1,33 @@
+{
+  "id": "aud_linkusd_0b7c94",
+  "timestamp": "2026-12-13T19:55:49.566Z",
+  "asset": "LINK-USD",
+  "eventType": "SKEPTIC_CHALLENGED",
+  "originalSignal": "Cross-venue price dislocation of 11.71 bps across 4 approved venues ($7.2415 median)",
+  "evidenceUsed": [
+    "coinbase: last=$7.243, bid=$7.241, ask=$7.243, vol24h=$2,610,257",
+    "kraken: last=$7.23852, bid=$7.2397, ask=$7.24231, vol24h=$816,954",
+    "binance: last=$7.247, bid=$7.246, ask=$7.247, vol24h=$5,201,222",
+    "coingecko: last=$7.24, bid=$7.24, ask=$7.24, vol24h=$91,785,625"
+  ],
+  "agentDecisions": {
+    "scout": "Surfaced cand_linkusd_6cab33",
+    "analyst": "SUPPORTED: LONG LINK-USD spot continuation anchored at $7.2415 backed by 4-venue price consensus and $91.8M 24h turnover.",
+    "skeptic": "CHALLENGED: CHALLENGED: more evidence required on contradictions."
+  },
+  "riskLimits": {
+    "maxRiskPerTradeUsd": 500,
+    "dailyLossLimitUsd": 1500,
+    "maxTotalExposureUsd": 15000,
+    "leverageForbidden": true,
+    "remainingDailyRiskUsd": 1500
+  },
+  "approvalStatus": "BLOCKED_BY_SKEPTIC",
+  "executionResult": "NO_TRADE",
+  "finalOutcome": "HALTED_CHALLENGED_AT_SKEPTIC",
+  "failedAssumptions": [
+    "contradictions: Conflicting evidence undermines conviction; requires additional proof."
+  ],
+  "whatShouldBlockNextTime": "Block when contradictions: Conflicting evidence undermines conviction; requires additional proof..",
+  "entryHash": "0829d5adebd87e4cce4631c256759a989dd2198e834714f849a2f4adc7cc29a3"
+}

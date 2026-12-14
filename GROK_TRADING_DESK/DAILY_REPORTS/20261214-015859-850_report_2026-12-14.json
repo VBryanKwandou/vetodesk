@@ -1,0 +1,15 @@
+{
+  "dateUtc": "2026-12-14",
+  "generatedAt": "2026-12-14T01:58:59.848Z",
+  "startingEquityUsd": 100000,
+  "realizedPnlUsd": 0,
+  "unrealizedPnlUsd": 0,
+  "dailyPnlUsd": 0,
+  "remainingDailyRiskUsd": 1500,
+  "candidatesScanned": 5,
+  "rejectedCount": 0,
+  "challengedCount": 5,
+  "ticketsIssued": 0,
+  "executedTrades": 0,
+  "systemStatus": "ACTIVE"
+}

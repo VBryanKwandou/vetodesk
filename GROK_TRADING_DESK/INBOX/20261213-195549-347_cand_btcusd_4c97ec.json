@@ -1,0 +1,20 @@
+{
+  "id": "cand_btcusd_4c97ec",
+  "asset": "BTC-USD",
+  "timestamp": "2026-12-13T19:55:49.225Z",
+  "observedSignal": "Active spot regime check: +0.42% 24h, 7.82 bps cross-venue basis, 0.00 bps best spread",
+  "originalSource": "KRAKEN ($47,944.6) | BINANCE ($47,982.11) | COINGECKO ($47,947)",
+  "whySetupMatters": "Surfaced for baseline multi-agent verification against operator liquidity, catalyst exhaustion, and risk-reward thresholds.",
+  "signalValidUntil": "2026-12-13T20:10:49.225Z",
+  "signalTtlMinutes": 15,
+  "suggestedDirection": "LONG",
+  "metrics": {
+    "medianPrice": 47947,
+    "crossVenueBasisBps": 7.82,
+    "compositeSpreadBps": 0,
+    "aggregateVolume24hUsd": 16846134327,
+    "change24hPct": 0.42,
+    "liveVenueCount": 3
+  },
+  "stage": "SCOUT"
+}

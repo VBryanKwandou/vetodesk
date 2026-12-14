@@ -1,0 +1,58 @@
+{
+  "id": "skp_avaxusd_caca77",
+  "candidateId": "cand_avaxusd_2b3208",
+  "researchId": "res_avaxusd_5e5f45",
+  "asset": "AVAX-USD",
+  "timestamp": "2026-12-13T19:55:49.507Z",
+  "verdict": "CHALLENGED",
+  "summary": "CHALLENGED: more evidence required on contradictions.",
+  "checks": {
+    "staleData": {
+      "passed": true,
+      "detail": "4 live venues within 0s age limit.",
+      "metricValue": "0s / 4v"
+    },
+    "thinLiquidity": {
+      "passed": true,
+      "detail": "24h volume $84.7M meets $50M floor.",
+      "metricValue": "$84.7M"
+    },
+    "abnormalSpreads": {
+      "passed": true,
+      "detail": "Composite spread 1.72 bps <= 45 bps ceiling.",
+      "metricValue": "1.72 bps"
+    },
+    "excessiveSlippage": {
+      "passed": true,
+      "detail": "Estimated slippage 6.63 bps <= 30 bps max.",
+      "metricValue": "6.63 bps"
+    },
+    "connectedWallets": {
+      "passed": true,
+      "detail": "Orderflow distributed across 3 exchanges (max share 71.9%).",
+      "metricValue": "71.9% max share"
+    },
+    "manipulationRisk": {
+      "passed": true,
+      "detail": "Cross-venue basis 17.23 bps within normal arbitrage band.",
+      "metricValue": "17.23 bps basis"
+    },
+    "circularEvidence": {
+      "passed": true,
+      "detail": "Verified across 4 independent feeds (coinbase, kraken, binance, coingecko).",
+      "metricValue": "4 feeds"
+    },
+    "contradictions": {
+      "passed": false,
+      "detail": "Conflicting evidence undermines conviction; requires additional proof.",
+      "metricValue": "2 pro / 2 con"
+    },
+    "catalystsPricedIn": {
+      "passed": true,
+      "detail": "24h move (+1.15%) not yet exhausted.",
+      "metricValue": "1.15% 24h"
+    }
+  },
+  "estimatedSlippageBps": 6.63,
+  "stage": "SKEPTIC"
+}

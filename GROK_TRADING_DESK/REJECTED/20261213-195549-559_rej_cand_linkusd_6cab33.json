@@ -1,0 +1,13 @@
+{
+  "id": "rej_cand_linkusd_6cab33",
+  "candidateId": "cand_linkusd_6cab33",
+  "asset": "LINK-USD",
+  "timestamp": "2026-12-13T19:55:49.556Z",
+  "rejectedBy": "SKEPTIC",
+  "verdict": "CHALLENGED",
+  "reason": "CHALLENGED: more evidence required on contradictions.",
+  "observedSignal": "Cross-venue price dislocation of 11.71 bps across 4 approved venues ($7.2415 median)",
+  "failedChecks": [
+    "contradictions: Conflicting evidence undermines conviction; requires additional proof."
+  ]
+}

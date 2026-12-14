@@ -1,0 +1,33 @@
+{
+  "id": "aud_btcusd_903bcd",
+  "timestamp": "2026-12-14T01:58:59.736Z",
+  "asset": "BTC-USD",
+  "eventType": "SKEPTIC_CHALLENGED",
+  "originalSignal": "Active spot regime check: -1.31% 24h, 7.86 bps cross-venue basis, 0.00 bps best spread",
+  "evidenceUsed": [
+    "coinbase: last=$47201.72, bid=$47201.72, ask=$47201.73, vol24h=$268,029,508",
+    "kraken: last=$47202.1, bid=$47202, ask=$47202.1, vol24h=$121,945,999",
+    "binance: last=$47238.84, bid=$47238.84, ask=$47238.85, vol24h=$799,258,018",
+    "coingecko: last=$47237, bid=$47237, ask=$47237, vol24h=$17,561,609,499"
+  ],
+  "agentDecisions": {
+    "scout": "Surfaced cand_btcusd_b0f049",
+    "analyst": "SUPPORTED: SHORT BTC-USD spot continuation anchored at $47,219.55 backed by 4-venue price consensus and $17561.6M 24h turnover.",
+    "skeptic": "CHALLENGED: CHALLENGED: more evidence required on contradictions."
+  },
+  "riskLimits": {
+    "maxRiskPerTradeUsd": 500,
+    "dailyLossLimitUsd": 1500,
+    "maxTotalExposureUsd": 15000,
+    "leverageForbidden": true,
+    "remainingDailyRiskUsd": 1500
+  },
+  "approvalStatus": "BLOCKED_BY_SKEPTIC",
+  "executionResult": "NO_TRADE",
+  "finalOutcome": "HALTED_CHALLENGED_AT_SKEPTIC",
+  "failedAssumptions": [
+    "contradictions: Conflicting evidence undermines conviction; requires additional proof."
+  ],
+  "whatShouldBlockNextTime": "Block when contradictions: Conflicting evidence undermines conviction; requires additional proof..",
+  "entryHash": "d4ff5549b4aa519caba9dd614d67a186ee87f1f90e230e81e80e4370d15c7af2"
+}

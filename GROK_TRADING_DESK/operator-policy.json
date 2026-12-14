@@ -1,0 +1,71 @@
+{
+  "version": "1.0.0",
+  "deskName": "GROK_TRADING_DESK",
+  "brandName": "VetoDesk",
+  "lockedAt": "2026-12-07T10:00:00.000Z",
+  "executionMode": "PAPER_DRY_RUN",
+  "startingEquityUsd": 100000,
+  "allowedMarketsAndAssets": [
+    "BTC-USD",
+    "ETH-USD",
+    "SOL-USD",
+    "AVAX-USD",
+    "LINK-USD",
+    "SUI-USD"
+  ],
+  "approvedDataSources": [
+    {
+      "id": "coinbase-exchange",
+      "name": "Coinbase Exchange Public REST",
+      "baseUrl": "https://api.exchange.coinbase.com",
+      "role": "Primary Spot Orderbook & 24h Stats"
+    },
+    {
+      "id": "kraken-spot",
+      "name": "Kraken Public Spot REST",
+      "baseUrl": "https://api.kraken.com/0/public",
+      "role": "Cross-Venue Spot Reference & Spread Verification"
+    },
+    {
+      "id": "coingecko-spot",
+      "name": "CoinGecko Public Spot API",
+      "baseUrl": "https://api.coingecko.com/api/v3",
+      "role": "Aggregate Market Volume & 24h Reference"
+    },
+    {
+      "id": "binance-spot",
+      "name": "Binance Public Spot REST",
+      "baseUrl": "https://api.binance.com/api/v3",
+      "role": "Optional Supplementary Spot Reference"
+    },
+    {
+      "id": "solana-devnet",
+      "name": "Solana Devnet JSON-RPC",
+      "baseUrl": "https://api.devnet.solana.com",
+      "role": "On-Chain Audit Hash Anchoring & Telemetry"
+    }
+  ],
+  "maxRiskPerTradePct": 0.5,
+  "maxRiskPerTradeUsd": 500,
+  "dailyLossLimitPct": 1.5,
+  "dailyLossLimitUsd": 1500,
+  "maxTotalExposurePct": 15.0,
+  "maxTotalExposureUsd": 15000,
+  "maxPerAssetExposureUsd": 5000,
+  "maxConcurrentPositions": 3,
+  "leverageForbidden": true,
+  "maxLeverage": 1,
+  "requiredApprovalMethod": "EXPLICIT_OPERATOR_CONFIRMATION_WITH_SHA256_AND_TAKE_OVER_GATE_FOR_CREDENTIALS",
+  "tradingHours": "24/7 UTC Spot Monitoring with Mandatory Liquidity & Spread Ceilings",
+  "immediateStopConditions": {
+    "maxQuoteAgeSeconds": 60,
+    "minLiveVenuesRequired": 2,
+    "maxSpreadBpsMajor": 25,
+    "maxSpreadBpsAlt": 45,
+    "maxEstimatedSlippageBps": 30,
+    "min24hVolumeUsd": 50000000,
+    "ticketTtlMinutes": 15,
+    "haltOnMissingFields": true,
+    "haltOnAuditLogFailure": true
+  }
+}

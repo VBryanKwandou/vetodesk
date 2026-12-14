@@ -1,0 +1,28 @@
+{
+  "id": "res_linkusd_b2766c",
+  "candidateId": "cand_linkusd_6cab33",
+  "asset": "LINK-USD",
+  "timestamp": "2026-12-13T19:55:49.542Z",
+  "status": "SUPPORTED",
+  "direction": "LONG",
+  "thesis": "LONG LINK-USD spot continuation anchored at $7.2415 backed by 4-venue price consensus and $91.8M 24h turnover.",
+  "supportingEvidence": [
+    "4 independent approved venues agree within 11.71 bps around $7.2415.",
+    "24h spot liquidity of $91.8M clears the $50M minimum floor."
+  ],
+  "conflictingEvidence": [
+    "24h change of +1.00% reflects low directional impulse; breakout may stall in range.",
+    "Tight cross-venue parity (11.71 bps) leaves minimal arbitrage cushion after taker fees and slippage."
+  ],
+  "currentMarketConditions": "LINK-USD spot median $7.2415 (best bid $7.246, best ask $7.24231, spread 1.38 bps, 24h +1.00%, vol $91.8M).",
+  "invalidationCondition": "Thesis invalidated if LINK-USD breaks below $7.1401 (-1.40% from entry) or composite spread exceeds 25 bps.",
+  "validUntil": "2026-12-13T20:10:49.380Z",
+  "sourcesUsed": [
+    "coinbase: last=$7.243, bid=$7.241, ask=$7.243, vol24h=$2,610,257",
+    "kraken: last=$7.23852, bid=$7.2397, ask=$7.24231, vol24h=$816,954",
+    "binance: last=$7.247, bid=$7.246, ask=$7.247, vol24h=$5,201,222",
+    "coingecko: last=$7.24, bid=$7.24, ask=$7.24, vol24h=$91,785,625"
+  ],
+  "referenceEntryPrice": 7.2415,
+  "stage": "ANALYST"
+}

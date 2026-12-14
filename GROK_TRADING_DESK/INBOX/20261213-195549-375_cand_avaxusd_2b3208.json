@@ -1,0 +1,20 @@
+{
+  "id": "cand_avaxusd_2b3208",
+  "asset": "AVAX-USD",
+  "timestamp": "2026-12-13T19:55:49.351Z",
+  "observedSignal": "Cross-venue price dislocation of 17.23 bps across 4 approved venues ($5.8035 median)",
+  "originalSource": "COINBASE ($5.804) | KRAKEN ($5.803) | BINANCE ($5.81) | COINGECKO ($5.8)",
+  "whySetupMatters": "Inter-exchange divergence above 8 bps indicates temporary orderflow imbalance that either converges or precedes directional continuation.",
+  "signalValidUntil": "2026-12-13T20:10:49.351Z",
+  "signalTtlMinutes": 15,
+  "suggestedDirection": "LONG",
+  "metrics": {
+    "medianPrice": 5.8035,
+    "crossVenueBasisBps": 17.23,
+    "compositeSpreadBps": 1.72,
+    "aggregateVolume24hUsd": 84739609,
+    "change24hPct": 1.15,
+    "liveVenueCount": 4
+  },
+  "stage": "SCOUT"
+}

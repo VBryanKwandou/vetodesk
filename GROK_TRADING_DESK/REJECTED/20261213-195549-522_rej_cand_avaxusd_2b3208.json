@@ -1,0 +1,13 @@
+{
+  "id": "rej_cand_avaxusd_2b3208",
+  "candidateId": "cand_avaxusd_2b3208",
+  "asset": "AVAX-USD",
+  "timestamp": "2026-12-13T19:55:49.519Z",
+  "rejectedBy": "SKEPTIC",
+  "verdict": "CHALLENGED",
+  "reason": "CHALLENGED: more evidence required on contradictions.",
+  "observedSignal": "Cross-venue price dislocation of 17.23 bps across 4 approved venues ($5.8035 median)",
+  "failedChecks": [
+    "contradictions: Conflicting evidence undermines conviction; requires additional proof."
+  ]
+}

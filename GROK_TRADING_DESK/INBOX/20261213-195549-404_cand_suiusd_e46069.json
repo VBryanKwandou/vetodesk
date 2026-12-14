@@ -1,0 +1,20 @@
+{
+  "id": "cand_suiusd_e46069",
+  "asset": "SUI-USD",
+  "timestamp": "2026-12-13T19:55:49.383Z",
+  "observedSignal": "Cross-venue price dislocation of 15.43 bps across 4 approved venues ($0.5831 median)",
+  "originalSource": "COINBASE ($0.5825) | KRAKEN ($0.5832) | BINANCE ($0.5834) | COINGECKO ($0.5831)",
+  "whySetupMatters": "Inter-exchange divergence above 8 bps indicates temporary orderflow imbalance that either converges or precedes directional continuation.",
+  "signalValidUntil": "2026-12-13T20:10:49.383Z",
+  "signalTtlMinutes": 15,
+  "suggestedDirection": "LONG",
+  "metrics": {
+    "medianPrice": 0.583128,
+    "crossVenueBasisBps": 15.43,
+    "compositeSpreadBps": 1.71,
+    "aggregateVolume24hUsd": 116933166,
+    "change24hPct": 0.46,
+    "liveVenueCount": 4
+  },
+  "stage": "SCOUT"
+}

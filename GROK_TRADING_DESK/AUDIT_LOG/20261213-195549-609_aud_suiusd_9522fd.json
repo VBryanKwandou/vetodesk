@@ -1,0 +1,33 @@
+{
+  "id": "aud_suiusd_9522fd",
+  "timestamp": "2026-12-13T19:55:49.606Z",
+  "asset": "SUI-USD",
+  "eventType": "SKEPTIC_CHALLENGED",
+  "originalSignal": "Cross-venue price dislocation of 15.43 bps across 4 approved venues ($0.5831 median)",
+  "evidenceUsed": [
+    "coinbase: last=$0.5825, bid=$0.583, ask=$0.5832, vol24h=$1,512,423",
+    "kraken: last=$0.5832, bid=$0.583, ask=$0.5832, vol24h=$985,357",
+    "binance: last=$0.5834, bid=$0.5834, ask=$0.5835, vol24h=$6,299,487",
+    "coingecko: last=$0.583055, bid=$0.583055, ask=$0.583055, vol24h=$116,933,166"
+  ],
+  "agentDecisions": {
+    "scout": "Surfaced cand_suiusd_e46069",
+    "analyst": "SUPPORTED: LONG SUI-USD spot continuation anchored at $0.5831 backed by 4-venue price consensus and $116.9M 24h turnover.",
+    "skeptic": "CHALLENGED: CHALLENGED: more evidence required on contradictions."
+  },
+  "riskLimits": {
+    "maxRiskPerTradeUsd": 500,
+    "dailyLossLimitUsd": 1500,
+    "maxTotalExposureUsd": 15000,
+    "leverageForbidden": true,
+    "remainingDailyRiskUsd": 1500
+  },
+  "approvalStatus": "BLOCKED_BY_SKEPTIC",
+  "executionResult": "NO_TRADE",
+  "finalOutcome": "HALTED_CHALLENGED_AT_SKEPTIC",
+  "failedAssumptions": [
+    "contradictions: Conflicting evidence undermines conviction; requires additional proof."
+  ],
+  "whatShouldBlockNextTime": "Block when contradictions: Conflicting evidence undermines conviction; requires additional proof..",
+  "entryHash": "f291b1e4242805445306b4a14fba34bd25901ad45e1c5cc2cf2411dc7184a808"
+}
