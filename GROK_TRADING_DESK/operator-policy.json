@@ -33,6 +33,12 @@
       "role": "Aggregate Market Volume & 24h Reference"
     },
     {
+      "id": "defillama-open-prices",
+      "name": "DeFiLlama Open-Source Coins API",
+      "baseUrl": "https://coins.llama.fi",
+      "role": "Open-Source Multi-Source Spot Price Cross-Check"
+    },
+    {
       "id": "binance-spot",
       "name": "Binance Public Spot REST",
       "baseUrl": "https://api.binance.com/api/v3",

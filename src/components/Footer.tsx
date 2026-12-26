@@ -35,6 +35,9 @@ export function Footer() {
           <Link href="/desk" className="hover:underline">
             {t.navDesk}
           </Link>
+          <Link href="/strategies" className="hover:underline">
+            {t.navStrategies}
+          </Link>
           <Link href="/ledger" className="hover:underline">
             {t.navLedger}
           </Link>

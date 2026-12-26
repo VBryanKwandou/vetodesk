@@ -16,6 +16,7 @@ export function TopNav() {
   const navItems = [
     { href: "/", label: t.navOverview },
     { href: "/desk", label: t.navDesk },
+    { href: "/strategies", label: t.navStrategies },
     { href: "/ledger", label: t.navLedger },
     { href: "/architecture", label: t.navArchitecture },
   ];

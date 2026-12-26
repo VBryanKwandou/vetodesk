@@ -239,6 +239,38 @@ async function fetchCoinGeckoQuotes(assets: AssetMeta[]): Promise<Map<string, Ve
   return map;
 }
 
+async function fetchDefiLlamaQuotes(assets: AssetMeta[]): Promise<Map<string, VenueQuote>> {
+  const map = new Map<string, VenueQuote>();
+  const t0 = Date.now();
+  try {
+    const coins = assets.map((a) => `coingecko:${a.coingeckoId}`).join(",");
+    const data = await fetchJsonWithTimeout<{
+      coins?: Record<string, { price?: number; timestamp?: number; confidence?: number }>;
+    }>(`https://coins.llama.fi/prices/current/${encodeURIComponent(coins)}`);
+    const coinMap = data.coins ?? {};
+    for (const meta of assets) {
+      const row = coinMap[`coingecko:${meta.coingeckoId}`];
+      if (!row || !Number.isFinite(row.price) || (row.price ?? 0) <= 0) continue;
+      const price = Number(row.price);
+      map.set(meta.asset, {
+        venue: "defillama",
+        symbol: `coingecko:${meta.coingeckoId}`,
+        bid: price,
+        ask: price,
+        last: price,
+        spreadBps: 0,
+        volume24hUsd: 0,
+        change24hPct: 0,
+        fetchedAt: new Date().toISOString(),
+        latencyMs: Date.now() - t0,
+      });
+    }
+  } catch {
+    // DeFiLlama unavailable; tolerated gracefully
+  }
+  return map;
+}
+
 interface Binance24hItem {
   symbol: string;
   bidPrice: string;
@@ -307,22 +339,23 @@ export async function fetchLiveMarketSnapshots(
     .map((asset) => ASSET_UNIVERSE[asset])
     .filter((m): m is AssetMeta => Boolean(m));
 
-  const [coinbase, kraken, coingecko, binance] = await Promise.all([
+  const [coinbase, kraken, coingecko, defillama, binance] = await Promise.all([
     fetchCoinbaseQuotes(metas),
     fetchKrakenQuotes(metas),
     fetchCoinGeckoQuotes(metas),
+    fetchDefiLlamaQuotes(metas),
     fetchBinanceQuotes(metas),
   ]);
 
   const nowIso = new Date().toISOString();
   const snapshots: MarketSnapshot[] = metas.map((meta) => {
     const venues: VenueQuote[] = [];
-    for (const source of [coinbase, kraken, binance, coingecko]) {
+    for (const source of [coinbase, kraken, defillama, binance, coingecko]) {
       const q = source.get(meta.asset);
       if (q) venues.push(q);
     }
 
-    const orderbookVenues = venues.filter((v) => v.venue !== "coingecko");
+    const orderbookVenues = venues.filter((v) => v.venue !== "coingecko" && v.venue !== "defillama");
     const priceList = venues.map((v) => v.last).filter((p) => p > 0);
     const medianPrice = median(priceList);
 

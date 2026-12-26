@@ -11,6 +11,7 @@
     "seed": "tsx scripts/seed-live-desk.ts"
   },
   "dependencies": {
+    "@solana/web3.js": "^1.99.0",
     "framer-motion": "^12.4.7",
     "lucide-react": "^0.475.0",
     "next": "15.5.29",

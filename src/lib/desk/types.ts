@@ -73,7 +73,7 @@ export const OperatorPolicySchema = z.object({
 export type OperatorPolicy = z.infer<typeof OperatorPolicySchema>;
 
 export interface VenueQuote {
-  venue: "coinbase" | "kraken" | "coingecko" | "binance";
+  venue: "coinbase" | "kraken" | "coingecko" | "defillama" | "binance";
   symbol: string;
   bid: number;
   ask: number;

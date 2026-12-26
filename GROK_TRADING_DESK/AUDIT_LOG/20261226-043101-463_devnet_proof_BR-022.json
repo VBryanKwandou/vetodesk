@@ -1,0 +1,21 @@
+{
+  "id": "devnet_sim_1798259461458",
+  "recordedAt": "2026-12-26T04:31:01.458Z",
+  "network": "solana-devnet",
+  "rpcHost": "api.devnet.solana.com",
+  "proofStatus": "SIMULATED_NO_FAUCET_BALANCE",
+  "txSignature": null,
+  "explorerUrl": null,
+  "slot": 537186623,
+  "blockhash": "9xneUupU2uWkpR49y6gcQRgu2rUXRw7YMf6ndo1ZpR4G",
+  "signerPubkey": "C3otspAauyPNbAx9NA4wkH7P8hxhxhb1dyfqzhSmzaj9",
+  "balanceSol": 0,
+  "memoProgramId": "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+  "memoText": "VETODESK_1000SOL|v1|BR-022|BOLLINGER_RSI_MEAN_REVERSION|ret=5.56%|dd=1.8%|n=1219|3ac46e13cdf631519753",
+  "winnerId": "BR-022",
+  "winnerFamily": "BOLLINGER_RSI_MEAN_REVERSION",
+  "winnerNetReturnPct": 5.56,
+  "totalStrategiesEvaluated": 1219,
+  "benchmarkHash": "3ac46e13cdf631519753442ad2bc07997709b2230ada19ff7cf3c91a80a8018b",
+  "note": "Public Solana Devnet faucet rate-limited (429) or wallet has 0 SOL; signed Memo transaction verified via simulateTransaction against live Devnet slot. Fund signer on faucet.solana.com to broadcast."
+}
