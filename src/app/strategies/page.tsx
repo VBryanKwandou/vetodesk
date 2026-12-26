@@ -22,9 +22,11 @@ import type { OptimizationReport } from "@/lib/strategy/engine";
 import {
   FAMILY_LABELS,
   STRATEGY_FAMILIES,
+  type Aperture500Report,
   type StrategyFamily,
 } from "@/lib/strategy/types";
 import type { StrategyAsset } from "@/lib/strategy/ohlcv";
+import { Aperture500Section } from "@/components/Aperture500Section";
 
 function EquityChart({
   points,
@@ -139,6 +141,9 @@ export default function StrategiesPage() {
   const [running, setRunning] = useState(false);
   const [dispatching, setDispatching] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [apertureReport, setApertureReport] = useState<Aperture500Report | null>(null);
+  const [apertureLoading, setApertureLoading] = useState(true);
+  const [apertureError, setApertureError] = useState<string | null>(null);
 
   const loadData = useCallback(
     async (targetAsset: StrategyAsset, cap: number) => {
@@ -179,6 +184,29 @@ export default function StrategiesPage() {
   useEffect(() => {
     loadData("SOL-USD", 1000);
   }, [loadData]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch(apiUrl("/api/strategy/aperture-500"), { cache: "no-store" });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+        if (active) setApertureReport(json as Aperture500Report);
+      } catch (err) {
+        if (active) {
+          setApertureError(
+            err instanceof Error ? err.message : "Failed to fetch Aperture 500 registry."
+          );
+        }
+      } finally {
+        if (active) setApertureLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleDispatchToDesk = async () => {
     setDispatching(true);
@@ -694,6 +722,12 @@ export default function StrategiesPage() {
           </>
         )
       )}
+
+      <Aperture500Section
+        report={apertureReport}
+        loading={apertureLoading}
+        error={apertureError}
+      />
     </div>
   );
 }

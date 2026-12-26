@@ -27,6 +27,8 @@ import { buildAuditMemoPayload, SOLANA_MEMO_PROGRAM_ID } from "../../src/lib/sol
 import { runStrategyOptimization } from "../../src/lib/strategy/engine";
 import { fetchHourlyOhlcv, type StrategyAsset } from "../../src/lib/strategy/ohlcv";
 import { INITIAL_DEVNET_PROOF, OPERATOR_POLICY } from "./seed-data";
+import aperture500Data from "./aperture-500-data.json";
+import type { Aperture500Report } from "../../src/lib/strategy/types";
 
 interface KVNamespaceBinding {
   get(key: string, type: "json"): Promise<unknown>;
@@ -946,6 +948,48 @@ const worker = {
       if (path === "/api/rpc/health" && request.method === "GET") {
         const report = await buildMultiRpcHealth(env);
         return jsonResponse({ ...report, executionRuntime: "cloudflare-workers", cfColo, vercelCpuSeconds: 0 }, 200, cfColo);
+      }
+
+      if (path === "/api/strategy/aperture-500" && request.method === "GET") {
+        const dataset = aperture500Data as unknown as Aperture500Report;
+        const tfParam = (url.searchParams.get("timeframe") || "ALL").toLowerCase();
+        const familyParam = (url.searchParams.get("family") || "ALL").toUpperCase();
+        const searchParam = (url.searchParams.get("search") || "").trim().toLowerCase();
+        const compliantOnly =
+          url.searchParams.get("compliantOnly") === "1" ||
+          url.searchParams.get("compliantOnly") === "true";
+        const limitRaw = Number(url.searchParams.get("limit") || "500");
+        const offsetRaw = Number(url.searchParams.get("offset") || "0");
+        const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, Math.floor(limitRaw))) : 500;
+        const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.floor(offsetRaw)) : 0;
+
+        const filtered = dataset.strategies.filter((row) => {
+          if (tfParam !== "all" && row.timeframe.toLowerCase() !== tfParam) return false;
+          if (familyParam !== "ALL" && row.family.toUpperCase() !== familyParam) return false;
+          if (compliantOnly && !row.vetoDeskRiskCompliant) return false;
+          if (searchParam) {
+            const hay = `${row.id} ${row.label} ${row.family} ${row.timeframe}`.toLowerCase();
+            if (!hay.includes(searchParam)) return false;
+          }
+          return true;
+        });
+
+        const paged = filtered.slice(offset, offset + limit);
+        return jsonResponse(
+          {
+            metadata: dataset.metadata,
+            latencyProof: dataset.latencyProof,
+            timeframeSummary: dataset.timeframeSummary,
+            familySummary: dataset.familySummary,
+            totalMatching: filtered.length,
+            strategies: paged,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo
+        );
       }
 
       if (path === "/api/strategy/optimize" && (request.method === "GET" || request.method === "POST")) {

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { sanitizeRpcHost } from "@/lib/rpc/multi-rpc";
 import { STRATEGY_FAMILIES, runStrategyOptimization } from "@/lib/strategy/engine";
 import { OhlcvCandle, OhlcvDataset } from "@/lib/strategy/ohlcv";
+import type { Aperture500Report } from "@/lib/strategy/types";
+import fs from "node:fs";
+import path from "node:path";
 
 function makeSyntheticCandles(count = 240): OhlcvDataset {
   const startMs = Date.UTC(2026, 10, 1, 0, 0, 0);
@@ -58,5 +61,28 @@ describe("1000 SOL Multi-Strategy Optimizer & Multi-RPC Sanitizer", () => {
     expect(heliusHost).toBe("devnet.helius-rpc.com");
     expect(solHost).not.toContain("SECRET");
     expect(heliusHost).not.toContain("HELIUSKEY");
+  });
+
+  it("persists 500 verified RPC Fast Aperture multi-timeframe surviving strategies (1m-1d)", () => {
+    const filePath = path.join(process.cwd(), "cloudflare-worker", "src", "aperture-500-data.json");
+    expect(fs.existsSync(filePath)).toBe(true);
+    const data = JSON.parse(fs.readFileSync(filePath, "utf8")) as Aperture500Report;
+
+    expect(data.strategies).toHaveLength(500);
+    expect(data.metadata.archiveProofHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(data.metadata.clean1mBars).toBeGreaterThanOrEqual(10_000);
+    expect(data.latencyProof.totalSolTicksAnalyzed).toBeGreaterThan(10_000);
+
+    const tfs = new Set(data.strategies.map((s) => s.timeframe));
+    for (const tf of ["1m", "5m", "15m", "1h", "4h", "1d"]) {
+      expect(tfs.has(tf as Aperture500Report["strategies"][number]["timeframe"])).toBe(true);
+    }
+
+    for (const row of data.strategies) {
+      expect(row.startingSol).toBe(1000);
+      expect(Number.isFinite(row.endingSol) && row.endingSol > 0).toBe(true);
+      expect(Number.isFinite(row.sharpeRatio)).toBe(true);
+      expect(row.maxDrawdownPct).toBeGreaterThanOrEqual(0);
+    }
   });
 });
