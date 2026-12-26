@@ -17,23 +17,13 @@ import {
 import { formatCryptoUsd } from "@/lib/format";
 import { MultiRpcHealthReport } from "@/lib/rpc/multi-rpc";
 import { DevnetAnchorReceipt } from "@/lib/solana/devnet-proof";
+import type { OptimizationReport } from "@/lib/strategy/engine";
 import {
-  OptimizationReport,
+  FAMILY_LABELS,
   STRATEGY_FAMILIES,
-  StrategyFamily,
-} from "@/lib/strategy/engine";
-import { StrategyAsset } from "@/lib/strategy/ohlcv";
-
-const FAMILY_LABELS: Record<StrategyFamily, string> = {
-  APOLLO_SMART_GRID: "ApolloBot Smart Grid",
-  APOLLO_DCA_MARTINGALE_CAPPED: "ApolloBot Capped DCA/Martingale",
-  APOLLO_TRAILING_TP_BREAKOUT: "ApolloBot Trailing TP Breakout",
-  BOLLINGER_RSI_MEAN_REVERSION: "Bollinger + RSI Mean Reversion",
-  DUAL_EMA_TREND_RIDER: "Dual EMA Trend Rider",
-  VWAP_ZSCORE_OSCILLATOR: "VWAP Z-Score Oscillator",
-  VOLATILITY_TARGET_REBALANCER: "Volatility-Target Rebalancer",
-  REGIME_HYBRID_APOLLO_PRO: "Regime Hybrid Apollo Pro",
-};
+  type StrategyFamily,
+} from "@/lib/strategy/types";
+import type { StrategyAsset } from "@/lib/strategy/ohlcv";
 
 function EquityChart({
   points,

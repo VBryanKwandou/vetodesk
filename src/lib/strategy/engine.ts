@@ -1,26 +1,9 @@
 import crypto from "node:crypto";
 import { OhlcvCandle, OhlcvDataset, StrategyAsset } from "./ohlcv";
+import { STRATEGY_FAMILIES, StrategyFamily } from "./types";
 
-export type StrategyFamily =
-  | "APOLLO_SMART_GRID"
-  | "APOLLO_DCA_MARTINGALE_CAPPED"
-  | "APOLLO_TRAILING_TP_BREAKOUT"
-  | "BOLLINGER_RSI_MEAN_REVERSION"
-  | "DUAL_EMA_TREND_RIDER"
-  | "VWAP_ZSCORE_OSCILLATOR"
-  | "VOLATILITY_TARGET_REBALANCER"
-  | "REGIME_HYBRID_APOLLO_PRO";
-
-export const STRATEGY_FAMILIES: readonly StrategyFamily[] = [
-  "APOLLO_SMART_GRID",
-  "APOLLO_DCA_MARTINGALE_CAPPED",
-  "APOLLO_TRAILING_TP_BREAKOUT",
-  "BOLLINGER_RSI_MEAN_REVERSION",
-  "DUAL_EMA_TREND_RIDER",
-  "VWAP_ZSCORE_OSCILLATOR",
-  "VOLATILITY_TARGET_REBALANCER",
-  "REGIME_HYBRID_APOLLO_PRO",
-] as const;
+export { STRATEGY_FAMILIES };
+export type { StrategyFamily };
 
 export interface StrategyFill {
   timestampIso: string;
