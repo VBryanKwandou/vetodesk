@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useAppContext } from "@/components/AppContext";
 import { ChiefOfStaffDashboard } from "@/components/ChiefOfStaffDashboard";
+import { apiUrl } from "@/lib/api-client";
 import { formatCryptoUsd, formatSignedUsd, formatUtcTimestamp } from "@/lib/format";
 import { DeskDashboard, SkepticReview, TradeTicket } from "@/lib/desk/types";
 
@@ -46,7 +47,7 @@ export default function DeskPage() {
   const loadDesk = useCallback(async (refresh = false) => {
     try {
       setError(null);
-      const res = await fetch(`/api/desk/state${refresh ? "?refresh=1" : ""}`, {
+      const res = await fetch(apiUrl(`/api/desk/state${refresh ? "?refresh=1" : ""}`), {
         cache: "no-store",
       });
       const json = await res.json();
@@ -67,7 +68,7 @@ export default function DeskPage() {
     setScanning(true);
     setActionBanner(null);
     try {
-      const res = await fetch("/api/desk/scan", {
+      const res = await fetch(apiUrl("/api/desk/scan"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(focusAsset === "ALL" ? {} : { focusAsset }),
@@ -94,7 +95,7 @@ export default function DeskPage() {
     setBusyId(ticketId);
     setActionBanner(null);
     try {
-      const res = await fetch(`/api/desk/tickets/${ticketId}/approve`, {
+      const res = await fetch(apiUrl(`/api/desk/tickets/${ticketId}/approve`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ operatorLabel: "OPERATOR_DESK_UI" }),
@@ -120,7 +121,7 @@ export default function DeskPage() {
     setBusyId(ticketId);
     setActionBanner(null);
     try {
-      const res = await fetch(`/api/desk/tickets/${ticketId}/reject`, {
+      const res = await fetch(apiUrl(`/api/desk/tickets/${ticketId}/reject`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -149,7 +150,7 @@ export default function DeskPage() {
     setBusyId(positionId);
     setActionBanner(null);
     try {
-      const res = await fetch(`/api/desk/positions/${positionId}/close`, {
+      const res = await fetch(apiUrl(`/api/desk/positions/${positionId}/close`), {
         method: "POST",
       });
       const json = await res.json();
@@ -178,7 +179,7 @@ export default function DeskPage() {
     const action = isLocked ? "UNLOCK" : "LOCK";
     setBusyId("DESK_LOCK");
     try {
-      const res = await fetch("/api/desk/lock", {
+      const res = await fetch(apiUrl("/api/desk/lock"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

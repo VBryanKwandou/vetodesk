@@ -19,6 +19,7 @@ import {
 import { useAppContext } from "@/components/AppContext";
 import { ChiefOfStaffDashboard } from "@/components/ChiefOfStaffDashboard";
 import { SixGateConduitWrapper } from "@/components/SixGateConduitWrapper";
+import { apiUrl } from "@/lib/api-client";
 import { formatCompactUsd, formatCryptoUsd, formatUtcTimestamp } from "@/lib/format";
 import { AgentRole, DeskDashboard } from "@/lib/desk/types";
 
@@ -143,7 +144,7 @@ export default function OverviewPage() {
   const loadState = useCallback(async (refresh = false) => {
     try {
       setError(null);
-      const res = await fetch(`/api/desk/state${refresh ? "?refresh=1" : ""}`, {
+      const res = await fetch(apiUrl(`/api/desk/state${refresh ? "?refresh=1" : ""}`), {
         cache: "no-store",
       });
       const json = await res.json();
@@ -164,7 +165,7 @@ export default function OverviewPage() {
     setScanning(true);
     setScanMessage(null);
     try {
-      const res = await fetch("/api/desk/scan", {
+      const res = await fetch(apiUrl("/api/desk/scan"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),

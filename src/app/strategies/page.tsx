@@ -14,6 +14,7 @@ import {
   TrendingUp,
   XOctagon,
 } from "lucide-react";
+import { apiUrl } from "@/lib/api-client";
 import { formatCryptoUsd } from "@/lib/format";
 import { MultiRpcHealthReport } from "@/lib/rpc/multi-rpc";
 import { DevnetAnchorReceipt } from "@/lib/solana/devnet-proof";
@@ -131,6 +132,7 @@ export default function StrategiesPage() {
   const [capitalSol, setCapitalSol] = useState<number>(1000);
   const [rpcReport, setRpcReport] = useState<MultiRpcHealthReport | null>(null);
   const [optReport, setOptReport] = useState<OptimizationReport | null>(null);
+  const [edgeMeta, setEdgeMeta] = useState<{ runtime: string; colo: string; vercelCpu: number } | null>(null);
   const [devnetProof, setDevnetProof] = useState<DevnetAnchorReceipt | null>(null);
   const [familyFilter, setFamilyFilter] = useState<StrategyFamily | "ALL">("ALL");
   const [loading, setLoading] = useState(true);
@@ -144,9 +146,9 @@ export default function StrategiesPage() {
       setStatusBanner(null);
       try {
         const [rpcRes, optRes] = await Promise.all([
-          fetch("/api/rpc/health", { cache: "no-store" }),
+          fetch(apiUrl("/api/rpc/health"), { cache: "no-store" }),
           fetch(
-            `/api/strategy/optimize?asset=${encodeURIComponent(targetAsset)}&capitalSol=${cap}`,
+            apiUrl(`/api/strategy/optimize?asset=${encodeURIComponent(targetAsset)}&capitalSol=${cap}`),
             { cache: "no-store" }
           ),
         ]);
@@ -156,6 +158,11 @@ export default function StrategiesPage() {
         if (optRes.ok) {
           setOptReport(optJson.report);
           setDevnetProof(optJson.devnetProof ?? null);
+          setEdgeMeta({
+            runtime: optJson.executionRuntime || "cloudflare-workers",
+            colo: optJson.cfColo || "EDGE",
+            vercelCpu: optJson.vercelCpuSeconds ?? 0,
+          });
         } else {
           setStatusBanner(optJson.error || "Failed to run strategy sweep.");
         }
@@ -177,7 +184,7 @@ export default function StrategiesPage() {
     setDispatching(true);
     setStatusBanner(null);
     try {
-      const res = await fetch("/api/strategy/dispatch", {
+      const res = await fetch(apiUrl("/api/strategy/dispatch"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ asset, capitalSol }),
@@ -285,8 +292,8 @@ export default function StrategiesPage() {
             <Server className="h-4 w-4" style={{ color: "var(--data-telemetry)" }} />
             <h2 className="text-base font-bold">Live Multi-RPC &amp; Open-Source Price Feeds</h2>
           </div>
-          <span className="font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
-            Server-side authenticated keys (never leaked to browser)
+          <span className="font-mono text-[11px]" style={{ color: "var(--data-cleared)" }}>
+            Runtime: {edgeMeta?.runtime ?? "cloudflare-workers"} ({edgeMeta?.colo ?? "EDGE"}) · Vercel CPU: {edgeMeta?.vercelCpu ?? 0}.000s (0 Functions)
           </span>
         </div>
 

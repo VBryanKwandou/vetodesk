@@ -14,6 +14,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useAppContext } from "@/components/AppContext";
+import { apiUrl } from "@/lib/api-client";
 import { formatUtcTimestamp } from "@/lib/format";
 import { AuditRecord, DeskDashboard, WorkspaceFolder } from "@/lib/desk/types";
 import { SolanaDevnetTelemetry } from "@/lib/solana/devnet";
@@ -58,8 +59,8 @@ export default function LedgerPage() {
     setLoading(true);
     try {
       const [stateRes, solRes] = await Promise.all([
-        fetch("/api/desk/state", { cache: "no-store" }),
-        fetch("/api/solana/devnet", { cache: "no-store" }),
+        fetch(apiUrl("/api/desk/state"), { cache: "no-store" }),
+        fetch(apiUrl("/api/solana/devnet"), { cache: "no-store" }),
       ]);
       const stateJson = await stateRes.json();
       const solJson = await solRes.json();
@@ -86,9 +87,11 @@ export default function LedgerPage() {
   useEffect(() => {
     if (!selectedAudit) return;
     fetch(
-      `/api/solana/devnet?auditId=${encodeURIComponent(selectedAudit.id)}&hash=${encodeURIComponent(
-        selectedAudit.entryHash
-      )}`,
+      apiUrl(
+        `/api/solana/devnet?auditId=${encodeURIComponent(selectedAudit.id)}&hash=${encodeURIComponent(
+          selectedAudit.entryHash
+        )}`
+      ),
       { cache: "no-store" }
     )
       .then((r) => r.json())
@@ -104,7 +107,9 @@ export default function LedgerPage() {
     setSelectedFile(file);
     try {
       const res = await fetch(
-        `/api/desk/workspace?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(file)}`,
+        apiUrl(
+          `/api/desk/workspace?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(file)}`
+        ),
         { cache: "no-store" }
       );
       const json = await res.json();

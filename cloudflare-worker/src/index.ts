@@ -1,0 +1,1195 @@
+import {
+  assertAgentCapability,
+  assertPipelineTransition,
+  computeSha256,
+  computeTicketIntegrityHash,
+  verifyTicketIntegrityHash,
+} from "../../src/lib/desk/guards";
+import { fetchLiveMarketSnapshots } from "../../src/lib/desk/market-feed";
+import type {
+  AuditRecord,
+  CandidateSetup,
+  DailyReport,
+  DeskDashboard,
+  DeskLockState,
+  MarketSnapshot,
+  OperatorPolicy,
+  PaperPosition,
+  RejectedRecord,
+  ResearchMemo,
+  SkepticReview,
+  SkepticVerdict,
+  TradeTicket,
+  WorkspaceFolder,
+} from "../../src/lib/desk/types";
+import type { MultiRpcHealthReport, RpcLaneTelemetry } from "../../src/lib/rpc/multi-rpc";
+import { buildAuditMemoPayload, SOLANA_MEMO_PROGRAM_ID } from "../../src/lib/solana/devnet";
+import { runStrategyOptimization } from "../../src/lib/strategy/engine";
+import { fetchHourlyOhlcv, type StrategyAsset } from "../../src/lib/strategy/ohlcv";
+import { INITIAL_DEVNET_PROOF, OPERATOR_POLICY } from "./seed-data";
+
+interface KVNamespaceBinding {
+  get(key: string, type: "json"): Promise<unknown>;
+  put(key: string, value: string): Promise<void>;
+  list(options?: { prefix?: string; limit?: number }): Promise<{ keys: Array<{ name: string }> }>;
+}
+
+export interface Env {
+  DESK_KV: KVNamespaceBinding;
+  RPCFAST_SOLANA_API_KEY?: string;
+  RPCFAST_ETH_API_KEY?: string;
+  HELIUS_API_KEY?: string;
+  NEXT_PUBLIC_SOLANA_DEVNET_RPC?: string;
+}
+
+const FOLDERS: readonly WorkspaceFolder[] = [
+  "INBOX",
+  "RESEARCH",
+  "TICKETS",
+  "REJECTED",
+  "POSITIONS",
+  "AUDIT_LOG",
+  "DAILY_REPORTS",
+] as const;
+
+const SECRET_PATTERNS: readonly RegExp[] = [
+  /sk-[A-Za-z0-9]{20,}/,
+  /gsk_[A-Za-z0-9]{20,}/,
+  /ghp_[A-Za-z0-9]{20,}/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+];
+
+function sanitizeRpcHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname;
+  } catch {
+    return (rawUrl.split("?")[0] ?? "unknown-host").replace(/^https?:\/\//i, "").split("/")[0] || "unknown-host";
+  }
+}
+
+function shortHex(bytes = 3): string {
+  const arr = new Uint8Array(bytes);
+  crypto.getRandomValues(arr);
+  return Array.from(arr)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function tsKey(prefixId: string): string {
+  const d = new Date();
+  const pad = (n: number, l = 2) => String(n).padStart(l, "0");
+  const ts = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}-${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}-${pad(d.getUTCMilliseconds(), 3)}`;
+  const safe = prefixId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+  return `${ts}_${safe}.json`;
+}
+
+function jsonResponse(data: unknown, status: number, cfColo: string): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+      "X-Execution-Runtime": "cloudflare-workers",
+      "X-CF-Colo": cfColo,
+      "X-Vercel-CPU-Seconds": "0",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+async function kvPutFolderRecord<T>(
+  env: Env,
+  folder: WorkspaceFolder,
+  prefixId: string,
+  payload: T
+): Promise<string> {
+  const serialized = JSON.stringify(payload, null, 2);
+  for (const pat of SECRET_PATTERNS) {
+    if (pat.test(serialized)) {
+      throw new Error("Refused write: credential pattern detected.");
+    }
+  }
+  const fileName = tsKey(prefixId);
+  await env.DESK_KV.put(`${folder}/${fileName}`, serialized);
+  return fileName;
+}
+
+async function kvListFolder<T extends object>(
+  env: Env,
+  folder: WorkspaceFolder
+): Promise<Array<T & { fileName: string }>> {
+  const listed = await env.DESK_KV.list({ prefix: `${folder}/`, limit: 120 });
+  const names = listed.keys.map((k) => k.name).sort();
+  const tail = names.slice(-60);
+  const items: Array<T & { fileName: string }> = [];
+  const fetched = await Promise.all(
+    tail.map(async (fullKey) => {
+      const val = (await env.DESK_KV.get(fullKey, "json")) as T | null;
+      return val ? { ...val, fileName: fullKey.slice(folder.length + 1) } : null;
+    })
+  );
+  for (const row of fetched) {
+    if (row) items.push(row);
+  }
+  return items;
+}
+
+function latestById<T extends { id: string }>(items: T[]): T[] {
+  const m = new Map<string, T>();
+  for (const item of items) m.set(item.id, item);
+  return Array.from(m.values()).reverse();
+}
+
+async function kvGetLockState(env: Env): Promise<DeskLockState> {
+  const val = (await env.DESK_KV.get("META/desk-lock-state.json", "json")) as DeskLockState | null;
+  if (val) return val;
+  return {
+    status: "ACTIVE",
+    reason: "Desk initialized within operator parameters on Cloudflare Workers.",
+    updatedAt: new Date().toISOString(),
+    updatedBy: "CLOUDFLARE_EDGE_STARTUP",
+  };
+}
+
+async function kvSetLockState(env: Env, state: DeskLockState): Promise<void> {
+  await env.DESK_KV.put("META/desk-lock-state.json", JSON.stringify(state, null, 2));
+}
+
+async function kvWorkspaceIndex(env: Env): Promise<Record<WorkspaceFolder, string[]>> {
+  const out = {} as Record<WorkspaceFolder, string[]>;
+  await Promise.all(
+    FOLDERS.map(async (folder) => {
+      const listed = await env.DESK_KV.list({ prefix: `${folder}/`, limit: 120 });
+      out[folder] = listed.keys
+        .map((k) => k.name.slice(folder.length + 1))
+        .filter((f) => f.endsWith(".json"))
+        .sort()
+        .reverse();
+    })
+  );
+  return out;
+}
+
+async function kvReadCollections(env: Env) {
+  const [candidatesRaw, researchRaw, ticketsRaw, rejectedRaw, positionsRaw, auditRaw, reportsRaw] =
+    await Promise.all([
+      kvListFolder<CandidateSetup>(env, "INBOX"),
+      kvListFolder<ResearchMemo | SkepticReview>(env, "RESEARCH"),
+      kvListFolder<TradeTicket>(env, "TICKETS"),
+      kvListFolder<RejectedRecord>(env, "REJECTED"),
+      kvListFolder<PaperPosition>(env, "POSITIONS"),
+      kvListFolder<AuditRecord>(env, "AUDIT_LOG"),
+      kvListFolder<DailyReport>(env, "DAILY_REPORTS"),
+    ]);
+
+  const memos = latestById(researchRaw.filter((r): r is ResearchMemo & { fileName: string } => "thesis" in r));
+  const skepticReviews = researchRaw
+    .filter((r): r is SkepticReview & { fileName: string } => "checks" in r)
+    .reverse();
+
+  return {
+    candidates: latestById(candidatesRaw),
+    memos,
+    skepticReviews,
+    tickets: latestById(ticketsRaw),
+    rejectedRecords: rejectedRaw.reverse(),
+    positions: latestById(positionsRaw),
+    auditLog: auditRaw.filter((a) => "eventType" in a).reverse(),
+    dailyReports: reportsRaw.reverse(),
+  };
+}
+
+async function appendAudit(
+  env: Env,
+  input: {
+    asset: string;
+    eventType: AuditRecord["eventType"];
+    originalSignal: string;
+    evidenceUsed: string[];
+    agentDecisions: AuditRecord["agentDecisions"];
+    policy: OperatorPolicy;
+    remainingDailyRiskUsd: number;
+    approvalStatus: string;
+    executionResult: string;
+    finalOutcome: string;
+    failedAssumptions: string[];
+    whatShouldBlockNextTime: string;
+  }
+): Promise<AuditRecord> {
+  assertAgentCapability("LOGGER", "APPEND_AUDIT_LOG");
+  const core = {
+    id: `aud_${input.asset.replace("-", "").toLowerCase()}_${shortHex(3)}`,
+    timestamp: new Date().toISOString(),
+    asset: input.asset,
+    eventType: input.eventType,
+    originalSignal: input.originalSignal,
+    evidenceUsed: input.evidenceUsed.length > 0 ? input.evidenceUsed : ["N/A"],
+    agentDecisions: input.agentDecisions,
+    riskLimits: {
+      maxRiskPerTradeUsd: input.policy.maxRiskPerTradeUsd,
+      dailyLossLimitUsd: input.policy.dailyLossLimitUsd,
+      maxTotalExposureUsd: input.policy.maxTotalExposureUsd,
+      leverageForbidden: input.policy.leverageForbidden,
+      remainingDailyRiskUsd: Number(input.remainingDailyRiskUsd.toFixed(2)),
+    },
+    approvalStatus: input.approvalStatus,
+    executionResult: input.executionResult,
+    finalOutcome: input.finalOutcome,
+    failedAssumptions: input.failedAssumptions,
+    whatShouldBlockNextTime: input.whatShouldBlockNextTime,
+  };
+  const entryHash = computeSha256(core);
+  const record: AuditRecord = { ...core, entryHash };
+  const fileName = await kvPutFolderRecord(env, "AUDIT_LOG", record.id, record);
+  return { ...record, fileName };
+}
+
+function computeDailyMetrics(positions: PaperPosition[], snapshots: MarketSnapshot[], policy: OperatorPolicy) {
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const snapByAsset = new Map(snapshots.map((s) => [s.asset, s]));
+  const openPositions = positions.filter((p) => p.status === "OPEN");
+  const closedToday = positions.filter((p) => p.status === "CLOSED" && (p.closedAt ?? "").startsWith(todayUtc));
+  const realizedPnlUsd = closedToday.reduce((sum, p) => sum + (p.realizedPnlUsd ?? 0), 0);
+  let unrealizedPnlUsd = 0;
+  for (const pos of openPositions) {
+    const snap = snapByAsset.get(pos.asset);
+    if (!snap || snap.medianPrice <= 0) continue;
+    unrealizedPnlUsd += (pos.direction === "LONG" ? snap.medianPrice - pos.entryPrice : pos.entryPrice - snap.medianPrice) * pos.units;
+  }
+  const dailyDrawdownUsd = Math.max(0, -realizedPnlUsd);
+  const openRiskUsd = openPositions.reduce((sum, p) => sum + p.maxLossUsd, 0);
+  const openExposureUsd = openPositions.reduce((sum, p) => sum + p.sizeUsd, 0);
+  return {
+    todayUtc,
+    openPositions,
+    realizedPnlUsd: Number(realizedPnlUsd.toFixed(2)),
+    unrealizedPnlUsd: Number(unrealizedPnlUsd.toFixed(2)),
+    dailyPnlUsd: Number((realizedPnlUsd + unrealizedPnlUsd).toFixed(2)),
+    remainingRiskUsd: Number(Math.max(0, policy.dailyLossLimitUsd - dailyDrawdownUsd - openRiskUsd).toFixed(2)),
+    remainingExposureUsd: Number(Math.max(0, policy.maxTotalExposureUsd - openExposureUsd).toFixed(2)),
+  };
+}
+
+async function getDashboard(env: Env, forceRefresh = false): Promise<DeskDashboard> {
+  const policy = OPERATOR_POLICY;
+  const [snapshots, collections, lockState] = await Promise.all([
+    fetchLiveMarketSnapshots(policy.allowedMarketsAndAssets, forceRefresh),
+    kvReadCollections(env),
+    kvGetLockState(env),
+  ]);
+  const metrics = computeDailyMetrics(collections.positions, snapshots, policy);
+  const awaitingTickets = collections.tickets.filter((t) => t.approvalStatus === "AWAITING_APPROVAL");
+  const resolvedCandidateIds = new Set<string>([
+    ...collections.rejectedRecords.map((r) => r.candidateId),
+    ...collections.tickets.map((t) => t.pipelineTrace.scoutId),
+  ]);
+  const activeCandidates = collections.candidates.filter(
+    (c) => !resolvedCandidateIds.has(c.id) && new Date(c.signalValidUntil).getTime() > Date.now()
+  );
+
+  return {
+    generatedAt: new Date().toISOString(),
+    policy,
+    lockState,
+    summary: {
+      activeCandidates: activeCandidates.length,
+      challenged: collections.rejectedRecords.filter((r) => r.verdict === "CHALLENGED").length,
+      rejected: collections.rejectedRecords.filter((r) => r.verdict !== "CHALLENGED").length,
+      awaitingApproval: awaitingTickets.length,
+      openPositions: metrics.openPositions.length,
+      dailyPnlUsd: metrics.dailyPnlUsd,
+      remainingRiskUsd: metrics.remainingRiskUsd,
+      remainingExposureUsd: metrics.remainingExposureUsd,
+      systemStatus: lockState.status,
+    },
+    marketSnapshots: snapshots,
+    inboxCandidates: collections.candidates,
+    researchMemos: collections.memos,
+    skepticReviews: collections.skepticReviews,
+    tickets: collections.tickets,
+    rejectedRecords: collections.rejectedRecords,
+    positions: collections.positions,
+    auditLog: collections.auditLog,
+    dailyReports: collections.dailyReports,
+  };
+}
+
+async function runEdgeScan(env: Env, focusAsset?: string) {
+  const policy = OPERATOR_POLICY;
+  const lockState = await kvGetLockState(env);
+  const snapshots = await fetchLiveMarketSnapshots(policy.allowedMarketsAndAssets, true);
+  const collectionsBefore = await kvReadCollections(env);
+  const metricsBefore = computeDailyMetrics(collectionsBefore.positions, snapshots, policy);
+
+  if (lockState.status === "LOCKED") {
+    const audit = await appendAudit(env, {
+      asset: focusAsset ?? "DESK",
+      eventType: "RISK_REJECTED",
+      originalSignal: "Scan attempted while desk is LOCKED.",
+      evidenceUsed: [`Lock reason: ${lockState.reason}`],
+      agentDecisions: { risk: "LOCKED_NO_NEW_RISK" },
+      policy,
+      remainingDailyRiskUsd: metricsBefore.remainingRiskUsd,
+      approvalStatus: "LOCKED",
+      executionResult: "NO_TRADE",
+      finalOutcome: "HALTED_DESK_LOCKED",
+      failedAssumptions: [lockState.reason],
+      whatShouldBlockNextTime: "Require explicit operator restart approval before resuming scans.",
+    });
+    return {
+      dashboard: await getDashboard(env, false),
+      traces: [],
+      skippedAssets: [{ asset: "ALL", reason: audit.finalOutcome }],
+    };
+  }
+
+  assertAgentCapability("SCOUT", "SURFACE_CANDIDATE");
+  const traces: Array<{
+    asset: string;
+    candidate: CandidateSetup;
+    memo: ResearchMemo;
+    skeptic: SkepticReview | null;
+    ticket: TradeTicket | null;
+    finalStageOutcome: string;
+    auditRecord: AuditRecord;
+  }> = [];
+  const skippedAssets: Array<{ asset: string; reason: string }> = [];
+
+  for (const snap of snapshots) {
+    if (focusAsset && focusAsset !== "ALL" && snap.asset !== focusAsset) continue;
+    if (snap.liveVenueCount === 0 || snap.medianPrice <= 0) {
+      skippedAssets.push({ asset: snap.asset, reason: "No live quotes." });
+      continue;
+    }
+    const absMove = Math.abs(snap.change24hPct);
+    if (
+      focusAsset !== snap.asset &&
+      traces.length >= 1 &&
+      absMove < 2.2 &&
+      snap.crossVenueBasisBps < 8
+    ) {
+      skippedAssets.push({ asset: snap.asset, reason: "Quiet tape." });
+      continue;
+    }
+
+    const now = new Date();
+    const ttl = policy.immediateStopConditions.ticketTtlMinutes;
+    const candidate: CandidateSetup = {
+      id: `cand_${snap.asset.replace("-", "").toLowerCase()}_${shortHex(3)}`,
+      asset: snap.asset,
+      timestamp: now.toISOString(),
+      observedSignal: `Edge scan: ${snap.change24hPct >= 0 ? "+" : ""}${snap.change24hPct.toFixed(2)}% 24h, ${snap.crossVenueBasisBps.toFixed(2)} bps basis across ${snap.liveVenueCount} live sources`,
+      originalSource: snap.venues.map((v) => `${v.venue.toUpperCase()} ($${v.last})`).join(" | "),
+      whySetupMatters: "Multi-venue spot signal surfaced on Cloudflare Workers edge runtime.",
+      signalValidUntil: new Date(now.getTime() + ttl * 60_000).toISOString(),
+      signalTtlMinutes: ttl,
+      suggestedDirection: snap.change24hPct >= -0.5 ? "LONG" : "SHORT",
+      metrics: {
+        medianPrice: snap.medianPrice,
+        crossVenueBasisBps: snap.crossVenueBasisBps,
+        compositeSpreadBps: snap.compositeSpreadBps,
+        aggregateVolume24hUsd: snap.aggregateVolume24hUsd,
+        change24hPct: snap.change24hPct,
+        liveVenueCount: snap.liveVenueCount,
+      },
+      stage: "SCOUT",
+    };
+    await kvPutFolderRecord(env, "INBOX", candidate.id, candidate);
+
+    // Stage 2: ANALYST
+    assertAgentCapability("ANALYST", "ANALYZE_CANDIDATE");
+    assertPipelineTransition(candidate.stage, "ANALYST");
+    const volM = snap.aggregateVolume24hUsd / 1e6;
+    const support: string[] = [
+      `${snap.liveVenueCount} approved venues agree within ${snap.crossVenueBasisBps.toFixed(2)} bps around $${snap.medianPrice.toFixed(4)}.`,
+    ];
+    const conflict: string[] = [];
+    if (snap.aggregateVolume24hUsd >= policy.immediateStopConditions.min24hVolumeUsd) {
+      support.push(`24h volume $${volM.toFixed(1)}M clears $50M floor.`);
+    } else {
+      conflict.push(`24h volume $${volM.toFixed(1)}M sits below $50M floor.`);
+    }
+    if (absMove >= 1.5 && absMove <= 7.0) {
+      support.push(`24h change (${snap.change24hPct.toFixed(2)}%) shows active trend participation.`);
+    } else {
+      conflict.push(`24h change (${snap.change24hPct.toFixed(2)}%) lacks balanced directional impulse.`);
+    }
+    if (conflict.length === 0) {
+      conflict.push(`Tight basis (${snap.crossVenueBasisBps.toFixed(2)} bps) offers limited arbitrage cushion.`);
+    }
+
+    const memoStatus: "SUPPORTED" | "REJECTED" =
+      snap.liveVenueCount < 2 || snap.aggregateVolume24hUsd < 25_000_000 ? "REJECTED" : "SUPPORTED";
+    const invPrice = snap.medianPrice * (candidate.suggestedDirection === "LONG" ? 0.986 : 1.014);
+    const memo: ResearchMemo = {
+      id: `res_${snap.asset.replace("-", "").toLowerCase()}_${shortHex(3)}`,
+      candidateId: candidate.id,
+      asset: snap.asset,
+      timestamp: new Date().toISOString(),
+      status: memoStatus,
+      direction: candidate.suggestedDirection,
+      thesis: `${candidate.suggestedDirection} ${snap.asset} spot continuation anchored at $${snap.medianPrice.toFixed(4)} (${snap.liveVenueCount}-venue consensus, $${volM.toFixed(1)}M vol).`,
+      supportingEvidence: support,
+      conflictingEvidence: conflict,
+      currentMarketConditions: `Spread ${snap.compositeSpreadBps.toFixed(2)} bps, basis ${snap.crossVenueBasisBps.toFixed(2)} bps, 24h ${snap.change24hPct.toFixed(2)}%.`,
+      invalidationCondition: `Invalidated if price crosses $${invPrice.toFixed(4)} or spread exceeds 25 bps.`,
+      validUntil: candidate.signalValidUntil,
+      sourcesUsed: snap.venues.map((v) => `${v.venue}: $${v.last}`),
+      referenceEntryPrice: snap.medianPrice,
+      stage: "ANALYST",
+    };
+    await kvPutFolderRecord(env, "RESEARCH", memo.id, memo);
+
+    if (memo.status === "REJECTED") {
+      await kvPutFolderRecord(env, "REJECTED", `rej_${candidate.id}`, {
+        id: `rej_${candidate.id}`,
+        candidateId: candidate.id,
+        asset: snap.asset,
+        timestamp: new Date().toISOString(),
+        rejectedBy: "ANALYST",
+        verdict: "REJECTED",
+        reason: memo.thesis,
+        observedSignal: candidate.observedSignal,
+        failedChecks: memo.conflictingEvidence,
+      } satisfies RejectedRecord);
+      const audit = await appendAudit(env, {
+        asset: snap.asset,
+        eventType: "ANALYST_REJECTED",
+        originalSignal: candidate.observedSignal,
+        evidenceUsed: memo.sourcesUsed,
+        agentDecisions: { scout: candidate.id, analyst: "REJECTED" },
+        policy,
+        remainingDailyRiskUsd: metricsBefore.remainingRiskUsd,
+        approvalStatus: "NOT_REACHED",
+        executionResult: "NO_TRADE",
+        finalOutcome: "REJECTED_AT_ANALYST",
+        failedAssumptions: memo.conflictingEvidence,
+        whatShouldBlockNextTime: "Require >= 2 venues and >= $25M 24h volume.",
+      });
+      traces.push({ asset: snap.asset, candidate, memo, skeptic: null, ticket: null, finalStageOutcome: "REJECTED_AT_ANALYST", auditRecord: audit });
+      continue;
+    }
+
+    // Stage 3: SKEPTIC (9 checks)
+    assertAgentCapability("SKEPTIC", "CHALLENGE_OR_CLEAR");
+    assertPipelineTransition(memo.stage, "SKEPTIC");
+    const isMajor = snap.asset === "BTC-USD" || snap.asset === "ETH-USD";
+    const maxSpread = isMajor ? policy.immediateStopConditions.maxSpreadBpsMajor : policy.immediateStopConditions.maxSpreadBpsAlt;
+    const estSlip = Number((snap.compositeSpreadBps * 1.35 + snap.crossVenueBasisBps * 0.25).toFixed(2));
+    const exch = snap.venues.filter((v) => v.venue !== "coingecko" && v.venue !== "defillama");
+    const totalExVol = exch.reduce((s, v) => s + v.volume24hUsd, 0);
+    const maxShare = totalExVol > 0 ? Math.max(...exch.map((v) => v.volume24hUsd / totalExVol)) : 1;
+    const distinctCount = new Set(snap.venues.map((v) => v.venue)).size;
+
+    const checks: SkepticReview["checks"] = {
+      staleData: { passed: snap.liveVenueCount >= 2, detail: `${snap.liveVenueCount} live venues`, metricValue: `${snap.liveVenueCount}v` },
+      thinLiquidity: { passed: snap.aggregateVolume24hUsd >= 50_000_000, detail: `Vol $${volM.toFixed(1)}M`, metricValue: `$${volM.toFixed(1)}M` },
+      abnormalSpreads: { passed: snap.compositeSpreadBps <= maxSpread, detail: `${snap.compositeSpreadBps} <= ${maxSpread} bps`, metricValue: `${snap.compositeSpreadBps} bps` },
+      excessiveSlippage: { passed: estSlip <= 30, detail: `${estSlip} <= 30 bps`, metricValue: `${estSlip} bps` },
+      connectedWallets: { passed: exch.length >= 2 && maxShare <= 0.92, detail: `Max share ${(maxShare * 100).toFixed(1)}%`, metricValue: `${(maxShare * 100).toFixed(1)}%` },
+      manipulationRisk: { passed: snap.crossVenueBasisBps <= 55, detail: `Basis ${snap.crossVenueBasisBps} bps`, metricValue: `${snap.crossVenueBasisBps} bps` },
+      circularEvidence: { passed: distinctCount >= 2, detail: `${distinctCount} independent feeds`, metricValue: `${distinctCount} feeds` },
+      contradictions: { passed: memo.supportingEvidence.length > memo.conflictingEvidence.length, detail: `${memo.supportingEvidence.length} pro / ${memo.conflictingEvidence.length} con` },
+      catalystsPricedIn: { passed: absMove <= 8.5, detail: `24h move ${snap.change24hPct.toFixed(2)}%`, metricValue: `${snap.change24hPct.toFixed(2)}%` },
+    };
+
+    const hardFail =
+      !checks.staleData.passed ||
+      !checks.thinLiquidity.passed ||
+      !checks.abnormalSpreads.passed ||
+      !checks.excessiveSlippage.passed ||
+      !checks.manipulationRisk.passed ||
+      !checks.circularEvidence.passed ||
+      !checks.catalystsPricedIn.passed;
+    const softFail = !checks.connectedWallets.passed || !checks.contradictions.passed;
+    const verdict: SkepticVerdict = hardFail ? "REJECTED" : softFail ? "CHALLENGED" : "CLEARED";
+
+    const skeptic: SkepticReview = {
+      id: `skp_${snap.asset.replace("-", "").toLowerCase()}_${shortHex(3)}`,
+      candidateId: candidate.id,
+      researchId: memo.id,
+      asset: snap.asset,
+      timestamp: new Date().toISOString(),
+      verdict,
+      summary:
+        verdict === "CLEARED"
+          ? "All 9 adversarial checks passed; cleared for RISK."
+          : `${verdict}: ${Object.entries(checks).filter(([, c]) => !c.passed).map(([k]) => k).join(", ")}.`,
+      checks,
+      estimatedSlippageBps: estSlip,
+      stage: "SKEPTIC",
+    };
+    await kvPutFolderRecord(env, "RESEARCH", skeptic.id, skeptic);
+
+    if (verdict !== "CLEARED") {
+      const failed = Object.entries(checks).filter(([, c]) => !c.passed).map(([k, c]) => `${k}: ${c.detail}`);
+      await kvPutFolderRecord(env, "REJECTED", `rej_${candidate.id}`, {
+        id: `rej_${candidate.id}`,
+        candidateId: candidate.id,
+        asset: snap.asset,
+        timestamp: new Date().toISOString(),
+        rejectedBy: "SKEPTIC",
+        verdict,
+        reason: skeptic.summary,
+        observedSignal: candidate.observedSignal,
+        failedChecks: failed,
+      } satisfies RejectedRecord);
+      const audit = await appendAudit(env, {
+        asset: snap.asset,
+        eventType: verdict === "CHALLENGED" ? "SKEPTIC_CHALLENGED" : "SKEPTIC_REJECTED",
+        originalSignal: candidate.observedSignal,
+        evidenceUsed: memo.sourcesUsed,
+        agentDecisions: { scout: candidate.id, analyst: "SUPPORTED", skeptic: verdict },
+        policy,
+        remainingDailyRiskUsd: metricsBefore.remainingRiskUsd,
+        approvalStatus: "BLOCKED_BY_SKEPTIC",
+        executionResult: "NO_TRADE",
+        finalOutcome: `SKEPTIC_${verdict}`,
+        failedAssumptions: failed,
+        whatShouldBlockNextTime: failed[0] ?? "Adversarial check failed.",
+      });
+      traces.push({ asset: snap.asset, candidate, memo, skeptic, ticket: null, finalStageOutcome: `SKEPTIC_${verdict}`, auditRecord: audit });
+      continue;
+    }
+
+    // Stage 4: RISK
+    assertAgentCapability("RISK", "SIZE_OR_REJECT");
+    assertPipelineTransition(skeptic.stage, "RISK");
+    const sizeUsd = Number(Math.min(policy.maxPerAssetExposureUsd, metricsBefore.remainingExposureUsd, policy.maxRiskPerTradeUsd / 0.014).toFixed(2));
+    if (sizeUsd < 100 || metricsBefore.openPositions.length >= policy.maxConcurrentPositions) {
+      const audit = await appendAudit(env, {
+        asset: snap.asset,
+        eventType: "RISK_REJECTED",
+        originalSignal: candidate.observedSignal,
+        evidenceUsed: memo.sourcesUsed,
+        agentDecisions: { risk: "REJECTED_EXPOSURE_LIMIT" },
+        policy,
+        remainingDailyRiskUsd: metricsBefore.remainingRiskUsd,
+        approvalStatus: "REJECTED_BY_RISK",
+        executionResult: "NO_TRADE",
+        finalOutcome: "REJECTED_AT_RISK",
+        failedAssumptions: ["Exposure or max concurrent positions limit reached."],
+        whatShouldBlockNextTime: "Wait for open exposure to drop.",
+      });
+      traces.push({ asset: snap.asset, candidate, memo, skeptic, ticket: null, finalStageOutcome: "REJECTED_AT_RISK", auditRecord: audit });
+      continue;
+    }
+
+    const stopPrice = Number((memo.direction === "LONG" ? snap.medianPrice * 0.986 : snap.medianPrice * 1.014).toFixed(6));
+    const takeProfitPrice = Number((memo.direction === "LONG" ? snap.medianPrice * 1.028 : snap.medianPrice * 0.972).toFixed(6));
+    const maxLossUsd = Number((sizeUsd * 0.014).toFixed(2));
+    const units = Number((sizeUsd / snap.medianPrice).toFixed(8));
+    const tktId = `tkt_${snap.asset.replace("-", "").toLowerCase()}_${shortHex(3)}`;
+    const unsigned = {
+      id: tktId,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + ttl * 60_000).toISOString(),
+      asset: snap.asset,
+      direction: memo.direction,
+      positionSizeUsd: sizeUsd,
+      positionUnits: units,
+      entryCondition: `Spot 1x at $${snap.medianPrice.toFixed(4)} (+/- 30 bps max slippage)`,
+      entryPrice: snap.medianPrice,
+      stopCondition: `Hard stop at $${stopPrice.toFixed(4)} (-1.40%; max loss $${maxLossUsd})`,
+      stopPrice,
+      exitPlan: `Target $${takeProfitPrice.toFixed(4)} (+2.80%, 2:1 R:R)`,
+      takeProfitPrice,
+      maxLossUsd,
+      leverage: 1 as const,
+      thesis: memo.thesis,
+      invalidationCondition: memo.invalidationCondition,
+      requiredApproval: policy.requiredApprovalMethod,
+      pipelineTrace: {
+        scoutId: candidate.id,
+        analystId: memo.id,
+        skepticId: skeptic.id,
+        riskId: `rsk_${shortHex(3)}`,
+      },
+    };
+    const ticket: TradeTicket = {
+      ...unsigned,
+      approvalStatus: "AWAITING_APPROVAL",
+      integrityHash: computeTicketIntegrityHash(unsigned),
+    };
+    await kvPutFolderRecord(env, "TICKETS", ticket.id, ticket);
+
+    const audit = await appendAudit(env, {
+      asset: snap.asset,
+      eventType: "TICKET_ISSUED",
+      originalSignal: candidate.observedSignal,
+      evidenceUsed: memo.sourcesUsed,
+      agentDecisions: { scout: candidate.id, analyst: memo.id, skeptic: "CLEARED", risk: `$${sizeUsd} 1x`, operator: "AWAITING_APPROVAL" },
+      policy,
+      remainingDailyRiskUsd: metricsBefore.remainingRiskUsd,
+      approvalStatus: "AWAITING_APPROVAL",
+      executionResult: "PENDING_OPERATOR_CONFIRMATION",
+      finalOutcome: "AWAITING_OPERATOR_APPROVAL",
+      failedAssumptions: [],
+      whatShouldBlockNextTime: `Enforce stop $${stopPrice}.`,
+    });
+
+    traces.push({ asset: snap.asset, candidate, memo, skeptic, ticket, finalStageOutcome: "AWAITING_OPERATOR_APPROVAL", auditRecord: audit });
+  }
+
+  return { dashboard: await getDashboard(env, false), traces, skippedAssets };
+}
+
+async function rpcCall<T>(url: string, method: string, params: unknown[] = []): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const j = (await res.json()) as { result?: T; error?: { message?: string } };
+    if (j.error) throw new Error(j.error.message || "RPC error");
+    if (j.result === undefined) throw new Error("Empty RPC result");
+    return j.result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function rpcCallWithFallback<T>(urls: string[], method: string, params: unknown[] = []): Promise<{ result: T; usedUrl: string }> {
+  let lastErr: unknown = new Error("No RPC URLs");
+  for (const url of urls) {
+    try {
+      const result = await rpcCall<T>(url, method, params);
+      return { result, usedUrl: url };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
+async function probeSol(id: RpcLaneTelemetry["id"], label: string, chain: "SOLANA_MAINNET" | "SOLANA_DEVNET", url: string, mode: RpcLaneTelemetry["mode"], keyConfigured: boolean, okStatus: RpcLaneTelemetry["status"]): Promise<RpcLaneTelemetry> {
+  const t0 = Date.now();
+  try {
+    const [epochInfo, versionRes, feesRes] = await Promise.all([
+      rpcCall<{ absoluteSlot: number; epoch: number }>(url, "getEpochInfo"),
+      rpcCall<{ "solana-core"?: string }>(url, "getVersion"),
+      rpcCall<Array<{ prioritizationFee: number }>>(url, "getRecentPrioritizationFees").catch(() => []),
+    ]);
+    let latestBlockhash: string | null = null;
+    if (chain === "SOLANA_DEVNET") {
+      const bh = await rpcCall<{ value: { blockhash: string } }>(url, "getLatestBlockhash", [{ commitment: "finalized" }]).catch(() => null);
+      latestBlockhash = bh?.value.blockhash ?? null;
+    }
+    const sorted = feesRes.map((f) => f.prioritizationFee).filter(Number.isFinite).sort((a, b) => a - b);
+    const fee = sorted.length > 0 ? sorted[Math.floor(sorted.length / 2)] : null;
+    return {
+      id,
+      label,
+      chain,
+      endpointHost: sanitizeRpcHost(url),
+      status: okStatus,
+      mode,
+      keyConfigured,
+      latencyMs: Date.now() - t0,
+      blockOrSlot: epochInfo.absoluteSlot,
+      epoch: epochInfo.epoch,
+      priorityFeeOrGas: fee !== null ? `${fee} microLamports/CU` : null,
+      latestBlockhash,
+      coreVersion: versionRes["solana-core"] ?? null,
+    };
+  } catch (err) {
+    return {
+      id,
+      label,
+      chain,
+      endpointHost: sanitizeRpcHost(url),
+      status: "ERROR",
+      mode,
+      keyConfigured,
+      latencyMs: Date.now() - t0,
+      blockOrSlot: null,
+      epoch: null,
+      priorityFeeOrGas: null,
+      latestBlockhash: null,
+      coreVersion: null,
+      error: err instanceof Error ? err.message : "RPC failed",
+    };
+  }
+}
+
+async function probeEth(id: RpcLaneTelemetry["id"], label: string, url: string, mode: RpcLaneTelemetry["mode"], keyConfigured: boolean): Promise<RpcLaneTelemetry> {
+  const t0 = Date.now();
+  try {
+    const [blkHex, gasHex] = await Promise.all([
+      rpcCall<string>(url, "eth_blockNumber", []),
+      rpcCall<string>(url, "eth_gasPrice", []),
+    ]);
+    const gasWei = Number.parseInt(gasHex, 16);
+    return {
+      id,
+      label,
+      chain: "ETHEREUM_MAINNET",
+      endpointHost: sanitizeRpcHost(url),
+      status: "LIVE",
+      mode,
+      keyConfigured,
+      latencyMs: Date.now() - t0,
+      blockOrSlot: Number.parseInt(blkHex, 16),
+      epoch: null,
+      priorityFeeOrGas: Number.isFinite(gasWei) ? `${(gasWei / 1e9).toFixed(2)} Gwei` : null,
+      latestBlockhash: null,
+      coreVersion: null,
+    };
+  } catch (err) {
+    return {
+      id,
+      label,
+      chain: "ETHEREUM_MAINNET",
+      endpointHost: sanitizeRpcHost(url),
+      status: "ERROR",
+      mode,
+      keyConfigured,
+      latencyMs: Date.now() - t0,
+      blockOrSlot: null,
+      epoch: null,
+      priorityFeeOrGas: null,
+      latestBlockhash: null,
+      coreVersion: null,
+      error: err instanceof Error ? err.message : "ETH RPC failed",
+    };
+  }
+}
+
+async function probeEthMulti(id: RpcLaneTelemetry["id"], label: string, urls: string[], mode: RpcLaneTelemetry["mode"], keyConfigured: boolean): Promise<RpcLaneTelemetry> {
+  const t0 = Date.now();
+  try {
+    const { result: blkHex, usedUrl } = await rpcCallWithFallback<string>(urls, "eth_blockNumber", []);
+    const gasHex = await rpcCall<string>(usedUrl, "eth_gasPrice", []).catch(() => "0x0");
+    const gasWei = Number.parseInt(gasHex, 16);
+    return {
+      id,
+      label,
+      chain: "ETHEREUM_MAINNET",
+      endpointHost: sanitizeRpcHost(usedUrl),
+      status: "LIVE",
+      mode,
+      keyConfigured,
+      latencyMs: Date.now() - t0,
+      blockOrSlot: Number.parseInt(blkHex, 16),
+      epoch: null,
+      priorityFeeOrGas: Number.isFinite(gasWei) && gasWei > 0 ? `${(gasWei / 1e9).toFixed(2)} Gwei` : null,
+      latestBlockhash: null,
+      coreVersion: null,
+    };
+  } catch (err) {
+    return {
+      id,
+      label,
+      chain: "ETHEREUM_MAINNET",
+      endpointHost: sanitizeRpcHost(urls[0] || "unknown"),
+      status: "ERROR",
+      mode,
+      keyConfigured,
+      latencyMs: Date.now() - t0,
+      blockOrSlot: null,
+      epoch: null,
+      priorityFeeOrGas: null,
+      latestBlockhash: null,
+      coreVersion: null,
+      error: err instanceof Error ? err.message : "ETH RPC failed",
+    };
+  }
+}
+
+async function probeSolMulti(id: RpcLaneTelemetry["id"], label: string, chain: "SOLANA_MAINNET" | "SOLANA_DEVNET", urls: string[], mode: RpcLaneTelemetry["mode"], keyConfigured: boolean, okStatus: RpcLaneTelemetry["status"]): Promise<RpcLaneTelemetry> {
+  const t0 = Date.now();
+  try {
+    const { result: epochInfo, usedUrl } = await rpcCallWithFallback<{ absoluteSlot: number; epoch: number }>(urls, "getEpochInfo");
+    const [versionRes, feesRes] = await Promise.all([
+      rpcCall<{ "solana-core"?: string }>(usedUrl, "getVersion").catch(() => ({} as { "solana-core"?: string })),
+      rpcCall<Array<{ prioritizationFee: number }>>(usedUrl, "getRecentPrioritizationFees").catch(() => []),
+    ]);
+    let latestBlockhash: string | null = null;
+    if (chain === "SOLANA_DEVNET") {
+      const bh = await rpcCall<{ value: { blockhash: string } }>(usedUrl, "getLatestBlockhash", [{ commitment: "finalized" }]).catch(() => null);
+      latestBlockhash = bh?.value.blockhash ?? null;
+    }
+    const sorted = feesRes.map((f) => f.prioritizationFee).filter(Number.isFinite).sort((a, b) => a - b);
+    const fee = sorted.length > 0 ? sorted[Math.floor(sorted.length / 2)] : null;
+    return {
+      id,
+      label,
+      chain,
+      endpointHost: sanitizeRpcHost(usedUrl),
+      status: okStatus,
+      mode,
+      keyConfigured,
+      latencyMs: Date.now() - t0,
+      blockOrSlot: epochInfo.absoluteSlot,
+      epoch: epochInfo.epoch,
+      priorityFeeOrGas: fee !== null ? `${fee} microLamports/CU` : null,
+      latestBlockhash,
+      coreVersion: versionRes["solana-core"] ?? null,
+    };
+  } catch (err) {
+    return {
+      id,
+      label,
+      chain,
+      endpointHost: sanitizeRpcHost(urls[0] || "unknown"),
+      status: "ERROR",
+      mode,
+      keyConfigured,
+      latencyMs: Date.now() - t0,
+      blockOrSlot: null,
+      epoch: null,
+      priorityFeeOrGas: null,
+      latestBlockhash: null,
+      coreVersion: null,
+      error: err instanceof Error ? err.message : "RPC failed",
+    };
+  }
+}
+
+async function buildMultiRpcHealth(env: Env): Promise<MultiRpcHealthReport> {
+  const devnetUrls = [
+    "https://api.devnet.solana.com",
+    "https://solana-devnet.rpc.publicnode.com",
+    "https://devnet.rpcpool.com",
+  ];
+  if (env.NEXT_PUBLIC_SOLANA_DEVNET_RPC?.trim() && !devnetUrls.includes(env.NEXT_PUBLIC_SOLANA_DEVNET_RPC.trim())) {
+    devnetUrls.unshift(env.NEXT_PUBLIC_SOLANA_DEVNET_RPC.trim());
+  }
+  const ethPublicUrls = [
+    "https://eth.drpc.org",
+    "https://eth.llamarpc.com",
+    "https://ethereum-rpc.publicnode.com",
+  ];
+  const [lanes, snapshots] = await Promise.all([
+    Promise.all([
+      env.RPCFAST_SOLANA_API_KEY
+        ? probeSol("rpcfast-solana", "RPC Fast Solana Mainnet", "SOLANA_MAINNET", `https://solana-rpc.rpcfast.com/?api_key=${encodeURIComponent(env.RPCFAST_SOLANA_API_KEY)}`, "AUTHENTICATED", true, "LIVE")
+        : Promise.resolve<RpcLaneTelemetry>({ id: "rpcfast-solana", label: "RPC Fast Solana Mainnet", chain: "SOLANA_MAINNET", endpointHost: "solana-rpc.rpcfast.com", status: "MISSING_KEY", mode: "AUTHENTICATED", keyConfigured: false, latencyMs: 0, blockOrSlot: null, epoch: null, priorityFeeOrGas: null, latestBlockhash: null, coreVersion: null }),
+      env.RPCFAST_ETH_API_KEY
+        ? probeEth("rpcfast-eth", "RPC Fast Ethereum Mainnet", `https://eth-mainnet.rpcfast.com?api_key=${encodeURIComponent(env.RPCFAST_ETH_API_KEY)}`, "AUTHENTICATED", true)
+        : Promise.resolve<RpcLaneTelemetry>({ id: "rpcfast-eth", label: "RPC Fast Ethereum Mainnet", chain: "ETHEREUM_MAINNET", endpointHost: "eth-mainnet.rpcfast.com", status: "MISSING_KEY", mode: "AUTHENTICATED", keyConfigured: false, latencyMs: 0, blockOrSlot: null, epoch: null, priorityFeeOrGas: null, latestBlockhash: null, coreVersion: null }),
+      env.HELIUS_API_KEY
+        ? probeSol("helius-solana", "Helius Solana Free RPC (Devnet)", "SOLANA_DEVNET", `https://devnet.helius-rpc.com/?api-key=${encodeURIComponent(env.HELIUS_API_KEY)}`, "AUTHENTICATED", true, "LIVE")
+        : probeSolMulti("helius-solana", "Helius Solana Free Slot (Devnet Fallback)", "SOLANA_DEVNET", devnetUrls, "PUBLIC_DEVNET_FALLBACK", false, "FALLBACK_LIVE"),
+      probeSolMulti("solana-devnet", "Solana Devnet Public RPC", "SOLANA_DEVNET", devnetUrls, "PUBLIC_FALLBACK", false, "LIVE"),
+      probeEthMulti("eth-public", "Ethereum Public Fallback RPC", ethPublicUrls, "PUBLIC_FALLBACK", false),
+    ]),
+    fetchLiveMarketSnapshots(OPERATOR_POLICY.allowedMarketsAndAssets, false),
+  ]);
+
+  const stats = new Map<string, { count: number; totalLat: number; sol: number | null }>();
+  for (const s of snapshots) {
+    for (const q of s.venues) {
+      const cur = stats.get(q.venue) ?? { count: 0, totalLat: 0, sol: null };
+      cur.count += 1;
+      cur.totalLat += q.latencyMs;
+      if (s.asset === "SOL-USD") cur.sol = q.last;
+      stats.set(q.venue, cur);
+    }
+  }
+  const openPriceSources = ["coinbase", "kraken", "defillama", "coingecko", "binance"]
+    .map((v) => {
+      const st = stats.get(v);
+      return { venue: v, liveAssets: st?.count ?? 0, sampleSolPrice: st?.sol ?? null, avgLatencyMs: st && st.count > 0 ? Math.round(st.totalLat / st.count) : 0 };
+    })
+    .filter((i) => i.liveAssets > 0 || i.venue !== "binance");
+
+  return {
+    fetchedAt: new Date().toISOString(),
+    allPrimaryLive: lanes.every((l) => l.status === "LIVE" || l.status === "FALLBACK_LIVE"),
+    lanes,
+    openPriceSources,
+  };
+}
+
+const worker = {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const cfColo = (request as Request & { cf?: { colo?: string } }).cf?.colo ?? "EDGE";
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type",
+          "Access-Control-Max-Age": "86400",
+        },
+      });
+    }
+
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    try {
+      if (path === "/api/health") {
+        return jsonResponse(
+          {
+            status: "ok",
+            runtime: "cloudflare-workers",
+            worker: "vetodesk-edge",
+            cfColo,
+            vercelCpuSeconds: 0,
+            timestamp: new Date().toISOString(),
+          },
+          200,
+          cfColo
+        );
+      }
+
+      if (path === "/api/rpc/health" && request.method === "GET") {
+        const report = await buildMultiRpcHealth(env);
+        return jsonResponse({ ...report, executionRuntime: "cloudflare-workers", cfColo, vercelCpuSeconds: 0 }, 200, cfColo);
+      }
+
+      if (path === "/api/strategy/optimize" && (request.method === "GET" || request.method === "POST")) {
+        let assetRaw = url.searchParams.get("asset") || "SOL-USD";
+        let capRaw = Number(url.searchParams.get("capitalSol") || "1000");
+        if (request.method === "POST") {
+          const body = (await request.json().catch(() => ({}))) as { asset?: string; capitalSol?: number };
+          if (body.asset) assetRaw = body.asset;
+          if (body.capitalSol) capRaw = Number(body.capitalSol);
+        }
+        const asset: StrategyAsset = assetRaw === "BTC-USD" || assetRaw === "ETH-USD" ? assetRaw : "SOL-USD";
+        const capitalSol = Number.isFinite(capRaw) && capRaw >= 10 && capRaw <= 1_000_000 ? capRaw : 1000;
+        const dataset = await fetchHourlyOhlcv(asset, false);
+        const report = runStrategyOptimization(dataset, capitalSol);
+        return jsonResponse(
+          {
+            report,
+            devnetProof: INITIAL_DEVNET_PROOF,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo
+        );
+      }
+
+      if (path === "/api/strategy/dispatch" && request.method === "POST") {
+        const body = (await request.json().catch(() => ({}))) as { asset?: string; capitalSol?: number };
+        const asset: StrategyAsset = body.asset === "BTC-USD" || body.asset === "ETH-USD" ? body.asset : "SOL-USD";
+        const capitalSol = Number.isFinite(Number(body.capitalSol)) ? Number(body.capitalSol) : 1000;
+        const dataset = await fetchHourlyOhlcv(asset, false);
+        const report = runStrategyOptimization(dataset, capitalSol);
+        const scan = await runEdgeScan(env, asset);
+        const strategyAudit = await appendAudit(env, {
+          asset,
+          eventType: "CANDIDATE_SURFACED",
+          originalSignal: `CF-Edge 1000-SOL Winner ${report.winner.id} (${report.winner.family}): ${report.winner.netReturnPct}%`,
+          evidenceUsed: [`${report.totalStrategiesEvaluated} strategies on CF colo ${cfColo}`, `SHA-256: ${report.benchmarkHash}`],
+          agentDecisions: { scout: `Nominated ${report.winner.id} (${report.winner.liveSignal})`, operator: "SENT_TO_6_AGENT_CLEARINGHOUSE" },
+          policy: OPERATOR_POLICY,
+          remainingDailyRiskUsd: scan.dashboard.summary.remainingRiskUsd,
+          approvalStatus: "REQUIRES_FULL_6_AGENT_CLEARANCE",
+          executionResult: scan.traces[0]?.finalStageOutcome ?? "NO_TRADE",
+          finalOutcome: scan.traces[0]?.finalStageOutcome ?? "DISPATCHED_ON_EDGE",
+          failedAssumptions: report.winner.vetoDeskRiskCompliant ? [] : ["MaxDD > 12%"],
+          whatShouldBlockNextTime: "Strategy optimizer never executes directly; must pass all 6 gates.",
+        });
+        return jsonResponse(
+          {
+            winner: report.winner,
+            benchmarkHash: report.benchmarkHash,
+            strategyAudit,
+            deskOutcome: scan.traces[0]?.finalStageOutcome ?? "NO_TRACE",
+            dashboard: scan.dashboard,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo
+        );
+      }
+
+      if (path === "/api/desk/state" && request.method === "GET") {
+        const refresh = url.searchParams.get("refresh") === "1";
+        const [dashboard, workspaceIndex] = await Promise.all([
+          getDashboard(env, refresh),
+          kvWorkspaceIndex(env),
+        ]);
+        return jsonResponse({ dashboard, workspaceIndex, executionRuntime: "cloudflare-workers", cfColo, vercelCpuSeconds: 0 }, 200, cfColo);
+      }
+
+      if (path === "/api/desk/scan" && request.method === "POST") {
+        const body = (await request.json().catch(() => ({}))) as { focusAsset?: string };
+        const result = await runEdgeScan(env, body.focusAsset);
+        return jsonResponse({ ...result, executionRuntime: "cloudflare-workers", cfColo, vercelCpuSeconds: 0 }, 200, cfColo);
+      }
+
+      const approveMatch = path.match(/^\/api\/desk\/tickets\/([^/]+)\/approve$/);
+      if (approveMatch && request.method === "POST") {
+        assertAgentCapability("EXECUTOR", "EXECUTE_PAPER_ORDER");
+        const ticketId = decodeURIComponent(approveMatch[1]);
+        const collections = await kvReadCollections(env);
+        const existing = collections.tickets.find((t) => t.id === ticketId);
+        if (!existing) return jsonResponse({ error: `Ticket ${ticketId} not found.` }, 404, cfColo);
+        if (!verifyTicketIntegrityHash(existing)) {
+          return jsonResponse({ status: "RETURNED_TO_RISK", reason: "SHA-256 mismatch", ticket: existing, position: null, dashboard: await getDashboard(env) }, 200, cfColo);
+        }
+        const snaps = await fetchLiveMarketSnapshots([existing.asset], true);
+        const live = snaps.find((s) => s.asset === existing.asset);
+        if (!live || live.medianPrice <= 0) {
+          return jsonResponse({ error: "Live quote unavailable for execution." }, 400, cfColo);
+        }
+        const pos: PaperPosition = {
+          id: `pos_${existing.asset.replace("-", "").toLowerCase()}_${shortHex(3)}`,
+          ticketId: existing.id,
+          asset: existing.asset,
+          direction: existing.direction,
+          sizeUsd: existing.positionSizeUsd,
+          units: Number((existing.positionSizeUsd / live.medianPrice).toFixed(8)),
+          entryPrice: live.medianPrice,
+          stopPrice: existing.stopPrice,
+          takeProfitPrice: existing.takeProfitPrice,
+          maxLossUsd: existing.maxLossUsd,
+          openedAt: new Date().toISOString(),
+          status: "OPEN",
+          executionMode: "PAPER_DRY_RUN",
+          integrityHash: existing.integrityHash,
+        };
+        await kvPutFolderRecord(env, "POSITIONS", pos.id, pos);
+        const executedTicket: TradeTicket = { ...existing, approvalStatus: "EXECUTED", approvedAt: new Date().toISOString(), approvedBy: "OPERATOR_EDGE_UI" };
+        await kvPutFolderRecord(env, "TICKETS", `${existing.id}_executed`, executedTicket);
+        await appendAudit(env, {
+          asset: existing.asset,
+          eventType: "EXECUTED_PAPER_FILL",
+          originalSignal: existing.thesis,
+          evidenceUsed: [`Ticket ${existing.id}`, `Hash ${existing.integrityHash}`],
+          agentDecisions: { operator: "APPROVED", executor: `Paper fill @ $${live.medianPrice}` },
+          policy: OPERATOR_POLICY,
+          remainingDailyRiskUsd: Math.max(0, OPERATOR_POLICY.dailyLossLimitUsd - existing.maxLossUsd),
+          approvalStatus: "APPROVED_BY_OPERATOR",
+          executionResult: `Filled @ $${live.medianPrice}`,
+          finalOutcome: `OPEN_PAPER_POSITION_${pos.id}`,
+          failedAssumptions: [],
+          whatShouldBlockNextTime: `Stop $${existing.stopPrice}`,
+        });
+        return jsonResponse({ status: "EXECUTED", reason: `Paper fill executed on CF Edge @ $${live.medianPrice}`, ticket: executedTicket, position: pos, dashboard: await getDashboard(env) }, 200, cfColo);
+      }
+
+      const rejectMatch = path.match(/^\/api\/desk\/tickets\/([^/]+)\/reject$/);
+      if (rejectMatch && request.method === "POST") {
+        const ticketId = decodeURIComponent(rejectMatch[1]);
+        const body = (await request.json().catch(() => ({}))) as { reason?: string };
+        const collections = await kvReadCollections(env);
+        const existing = collections.tickets.find((t) => t.id === ticketId);
+        if (!existing) return jsonResponse({ error: `Ticket ${ticketId} not found.` }, 404, cfColo);
+        await kvPutFolderRecord(env, "TICKETS", `${existing.id}_vetoed`, { ...existing, approvalStatus: "REJECTED" });
+        await kvPutFolderRecord(env, "REJECTED", `rej_${existing.id}`, {
+          id: `rej_${existing.id}`,
+          candidateId: existing.pipelineTrace.scoutId,
+          asset: existing.asset,
+          timestamp: new Date().toISOString(),
+          rejectedBy: "OPERATOR",
+          verdict: "REJECTED",
+          reason: body.reason || "Operator veto.",
+          observedSignal: existing.thesis,
+          failedChecks: ["OPERATOR_MANUAL_VETO"],
+        } satisfies RejectedRecord);
+        return jsonResponse({ dashboard: await getDashboard(env) }, 200, cfColo);
+      }
+
+      const closeMatch = path.match(/^\/api\/desk\/positions\/([^/]+)\/close$/);
+      if (closeMatch && request.method === "POST") {
+        const positionId = decodeURIComponent(closeMatch[1]);
+        const collections = await kvReadCollections(env);
+        const pos = collections.positions.find((p) => p.id === positionId);
+        if (!pos) return jsonResponse({ error: `Position ${positionId} not found.` }, 404, cfColo);
+        const snaps = await fetchLiveMarketSnapshots([pos.asset], true);
+        const live = snaps.find((s) => s.asset === pos.asset);
+        const exitPrice = live?.medianPrice || pos.entryPrice;
+        const realizedPnlUsd = Number(((pos.direction === "LONG" ? exitPrice - pos.entryPrice : pos.entryPrice - exitPrice) * pos.units).toFixed(2));
+        const closed: PaperPosition = { ...pos, status: "CLOSED", closedAt: new Date().toISOString(), exitPrice, realizedPnlUsd };
+        await kvPutFolderRecord(env, "POSITIONS", `${pos.id}_closed`, closed);
+        return jsonResponse({ closedPosition: closed, dashboard: await getDashboard(env) }, 200, cfColo);
+      }
+
+      if (path === "/api/desk/lock" && request.method === "POST") {
+        const body = (await request.json().catch(() => ({}))) as { action?: "LOCK" | "UNLOCK"; reason?: string; operatorLabel?: string };
+        const status = body.action === "LOCK" ? "LOCKED" : "ACTIVE";
+        await kvSetLockState(env, {
+          status,
+          reason: body.reason || "Operator lock update.",
+          updatedAt: new Date().toISOString(),
+          updatedBy: body.operatorLabel || "OPERATOR_CONSOLE",
+        });
+        return jsonResponse({ dashboard: await getDashboard(env) }, 200, cfColo);
+      }
+
+      if (path === "/api/desk/workspace" && request.method === "GET") {
+        const folder = url.searchParams.get("folder") as WorkspaceFolder | null;
+        const file = url.searchParams.get("file");
+        if (!folder) {
+          return jsonResponse({ folders: await kvWorkspaceIndex(env) }, 200, cfColo);
+        }
+        if (!FOLDERS.includes(folder)) return jsonResponse({ error: "Invalid folder." }, 400, cfColo);
+        if (!file) {
+          const idx = await kvWorkspaceIndex(env);
+          return jsonResponse({ folder, files: idx[folder] }, 200, cfColo);
+        }
+        const safe = file.replace(/\.\./g, "").replace(/[\\/]/g, "");
+        const content = await env.DESK_KV.get(`${folder}/${safe}`, "json");
+        if (!content) return jsonResponse({ error: "File not found." }, 404, cfColo);
+        return jsonResponse({ folder, file: safe, content }, 200, cfColo);
+      }
+
+      if (path === "/api/solana/devnet" && request.method === "GET") {
+        const devnetUrls = [
+          env.NEXT_PUBLIC_SOLANA_DEVNET_RPC?.trim() || "https://api.devnet.solana.com",
+          "https://solana-devnet.rpc.publicnode.com",
+          "https://devnet.rpcpool.com",
+        ];
+        const t0 = Date.now();
+        const { result: epochInfo, usedUrl } = await rpcCallWithFallback<{ absoluteSlot: number; blockHeight: number; epoch: number }>(devnetUrls, "getEpochInfo");
+        const [bh, ver] = await Promise.all([
+          rpcCall<{ value: { blockhash: string } }>(usedUrl, "getLatestBlockhash", [{ commitment: "finalized" }]).catch(() => ({ value: { blockhash: "" } })),
+          rpcCall<{ "solana-core"?: string }>(usedUrl, "getVersion").catch(() => ({} as { "solana-core"?: string })),
+        ]);
+        const auditId = url.searchParams.get("auditId");
+        const hash = url.searchParams.get("hash");
+        const memo = auditId && hash && /^[a-f0-9]{64}$/i.test(hash) ? buildAuditMemoPayload(auditId, hash) : null;
+        return jsonResponse(
+          {
+            telemetry: {
+              rpcUrl: sanitizeRpcHost(usedUrl),
+              healthy: true,
+              slot: epochInfo.absoluteSlot,
+              blockHeight: epochInfo.blockHeight,
+              epoch: epochInfo.epoch,
+              latestBlockhash: bh.value.blockhash || null,
+              solanaCoreVersion: ver["solana-core"] ?? null,
+              latencyMs: Date.now() - t0,
+              fetchedAt: new Date().toISOString(),
+            },
+            memo,
+            memoProgramId: SOLANA_MEMO_PROGRAM_ID,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo
+        );
+      }
+
+      return jsonResponse({ error: `Route not found: ${path}` }, 404, cfColo);
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : "Cloudflare Worker internal error" },
+        500,
+        cfColo
+      );
+    }
+  },
+};
+
+export default worker;
