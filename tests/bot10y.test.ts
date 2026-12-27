@@ -2,6 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Bot10YReport } from "@/lib/strategy/types";
+import {
+  computeLiveMarkToMarket,
+  computeTradeSummaryTotals,
+  computeUnderwaterSeries,
+} from "@/lib/screener/metrics";
 
 describe("Apex-VetoDesk Standalone Bot Core & 10-Year Backtest", () => {
   it("computes Kalman 2D, GARCH(1,1), Ornstein-Uhlenbeck, HMM probabilities, and Monte Carlo deterministically", async () => {
@@ -63,6 +68,29 @@ describe("Apex-VetoDesk Standalone Bot Core & 10-Year Backtest", () => {
       expect(Number.isFinite(p.totalReturnPct)).toBe(true);
       expect(Number.isFinite(p.maxDrawdownPct) && p.maxDrawdownPct >= 0).toBe(true);
       expect(Number.isFinite(p.sharpeRatio)).toBe(true);
+    }
+  });
+
+  it("computes underwater drawdown, trade totals, live MTM, and matches public/data CDN mirrors", () => {
+    const botData = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), "public", "data", "bot-10y-data.json"), "utf8")
+    ) as Bot10YReport;
+    const uw = computeUnderwaterSeries(botData.portfolios.SPOT_1X_VETODESK.monthlyCurve);
+    expect(uw.length).toBe(botData.portfolios.SPOT_1X_VETODESK.monthlyCurve.length);
+    expect(uw.every((pt) => pt.strategyDdPct <= 0 && pt.buyHoldDdPct <= 0)).toBe(true);
+
+    const totals = computeTradeSummaryTotals(botData.pairs, "SPOT_1X_VETODESK");
+    expect(totals.pairCount).toBe(25);
+    expect(totals.totalTrades).toBeGreaterThan(100);
+
+    const btc = botData.pairs.find((p) => p.sym === "BTC" && p.mode === "SPOT_1X_VETODESK")!;
+    const mtm = computeLiveMarkToMarket(btc, btc.latestSignal.price * 1.02);
+    expect(mtm.priceDeltaPct).toBeCloseTo(2, 1);
+
+    for (const f of ["bot-10y-data.json", "aperture-500-data.json", "venue-trial-data.json"]) {
+      const src = fs.readFileSync(path.join(process.cwd(), "cloudflare-worker", "src", f), "utf8");
+      const dst = fs.readFileSync(path.join(process.cwd(), "public", "data", f), "utf8");
+      expect(dst).toBe(src);
     }
   });
 });

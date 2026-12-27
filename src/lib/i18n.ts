@@ -4,6 +4,7 @@ export interface TranslationBundle {
   brandTagline: string;
   navOverview: string;
   navDesk: string;
+  navScreener: string;
   navStrategies: string;
   navLedger: string;
   navArchitecture: string;
@@ -46,6 +47,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     brandTagline: "Six-Agent Clearinghouse",
     navOverview: "Overview",
     navDesk: "Command Desk",
+    navScreener: "Live Screener",
     navStrategies: "1000 SOL Lab",
     navLedger: "Ledger & Devnet",
     navArchitecture: "Architecture",
@@ -92,6 +94,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     brandTagline: "Kliring Enam Agen",
     navOverview: "Ringkasan",
     navDesk: "Meja Komando",
+    navScreener: "Screener Bot",
     navStrategies: "Lab 1000 SOL",
     navLedger: "Buku Besar & Devnet",
     navArchitecture: "Arsitektur",
@@ -138,6 +141,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     brandTagline: "6エージェント審査基盤",
     navOverview: "概要",
     navDesk: "コマンドデスク",
+    navScreener: "ライブ監視",
     navStrategies: "1000 SOL検証",
     navLedger: "台帳とDevnet",
     navArchitecture: "設計仕様",

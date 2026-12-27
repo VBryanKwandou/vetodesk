@@ -94,7 +94,12 @@ function tsKey(prefixId: string): string {
   return `${ts}_${safe}.json`;
 }
 
-function jsonResponse(data: unknown, status: number, cfColo: string): Response {
+function jsonResponse(
+  data: unknown,
+  status: number,
+  cfColo: string,
+  cacheControl = "no-store"
+): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
@@ -105,7 +110,7 @@ function jsonResponse(data: unknown, status: number, cfColo: string): Response {
       "X-Execution-Runtime": "cloudflare-workers",
       "X-CF-Colo": cfColo,
       "X-Vercel-CPU-Seconds": "0",
-      "Cache-Control": "no-store",
+      "Cache-Control": cacheControl,
     },
   });
 }
@@ -954,6 +959,27 @@ const worker = {
         );
       }
 
+      if (path === "/api/capacity" && request.method === "GET") {
+        return jsonResponse(
+          {
+            workerName: "vetodesk-edge",
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+            cfCapacityBudgetMaxPct: 5,
+            cfScreenerCallsPerTick: 0,
+            cfKvWritesPerScreenerTick: 0,
+            edgeCacheMaxAgeSec: 120,
+            screeningTransport: "browser-direct-cors + vercel-static-cdn",
+            staticDataPath: "/data/{bot-10y-data,aperture-500-data,venue-trial-data}.json",
+            timestamp: new Date().toISOString(),
+          },
+          200,
+          cfColo,
+          "public, max-age=60, s-maxage=300"
+        );
+      }
+
       if (path === "/api/rpc/health" && request.method === "GET") {
         const report = await buildMultiRpcHealth(env);
         return jsonResponse({ ...report, executionRuntime: "cloudflare-workers", cfColo, vercelCpuSeconds: 0 }, 200, cfColo);
@@ -1005,7 +1031,8 @@ const worker = {
             vercelCpuSeconds: 0,
           },
           200,
-          cfColo
+          cfColo,
+          "public, max-age=30, s-maxage=120"
         );
       }
 
@@ -1027,7 +1054,8 @@ const worker = {
             vercelCpuSeconds: 0,
           },
           200,
-          cfColo
+          cfColo,
+          "public, max-age=30, s-maxage=120"
         );
       }
 
@@ -1044,7 +1072,8 @@ const worker = {
               vercelCpuSeconds: 0,
             },
             200,
-            cfColo
+            cfColo,
+            "public, max-age=30, s-maxage=120"
           );
         }
 
