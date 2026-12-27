@@ -29,8 +29,10 @@ import { fetchHourlyOhlcv, type StrategyAsset } from "../../src/lib/strategy/ohl
 import { INITIAL_DEVNET_PROOF, OPERATOR_POLICY } from "./seed-data";
 import aperture500Data from "./aperture-500-data.json";
 import venueTrialData from "./venue-trial-data.json";
+import bot10yData from "./bot-10y-data.json";
 import type {
   Aperture500Report,
+  Bot10YReport,
   CexPerpSnapshot,
   DexPoolSnapshot,
   JupiterQuoteTrial,
@@ -998,6 +1000,28 @@ const worker = {
             familySummary: dataset.familySummary,
             totalMatching: filtered.length,
             strategies: paged,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo
+        );
+      }
+
+      if (path === "/api/bot/10y-backtest" && request.method === "GET") {
+        const data = bot10yData as unknown as Bot10YReport;
+        const assetClass = (url.searchParams.get("assetClass") || "ALL").toUpperCase();
+        const mode = (url.searchParams.get("mode") || "ALL").toUpperCase();
+        const filteredPairs = data.pairs.filter((p) => {
+          if (assetClass !== "ALL" && p.assetClass !== assetClass) return false;
+          if (mode !== "ALL" && p.mode !== mode) return false;
+          return true;
+        });
+        return jsonResponse(
+          {
+            ...data,
+            pairs: filteredPairs,
             executionRuntime: "cloudflare-workers",
             cfColo,
             vercelCpuSeconds: 0,

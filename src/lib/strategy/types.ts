@@ -404,3 +404,150 @@ export interface VenueTrialReport {
   cfColo?: string;
   vercelCpuSeconds?: number;
 }
+
+export type Bot10YAssetClass =
+  | "STABLECOINS"
+  | "FOREX"
+  | "METALS"
+  | "EQUITIES_XSTOCKS"
+  | "CRYPTO_MAJORS"
+  | "MEMECOIN_MICIN";
+
+export type Bot10YMode = "SPOT_1X_VETODESK" | "LONG_SHORT_PERP_FX";
+
+export const BOT_ASSET_CLASS_LABELS: Record<Bot10YAssetClass, string> = {
+  STABLECOINS: "Stablecoins",
+  FOREX: "Forex",
+  METALS: "Metals",
+  EQUITIES_XSTOCKS: "Equities / xStocks",
+  CRYPTO_MAJORS: "Crypto Majors",
+  MEMECOIN_MICIN: "Memecoins (Micin)",
+};
+
+export interface Bot10YMonteCarlo {
+  paths: number;
+  medianReturnPct: number;
+  p05ReturnPct: number;
+  p95ReturnPct: number;
+  p95MaxDdPct: number;
+  p99MaxDdPct: number;
+  ruinProbPct: number;
+}
+
+export interface Bot10YPairResult {
+  sym: string;
+  label: string;
+  assetClass: Bot10YAssetClass;
+  mode: Bot10YMode;
+  bars: number;
+  yearsCovered: number;
+  firstDate: string;
+  lastDate: string;
+  feeBps: number;
+  totalReturnPct: number;
+  cagrPct: number;
+  buyHoldReturnPct: number;
+  buyHoldCagrPct: number;
+  alphaPct: number;
+  oosReturnPct: number;
+  maxDrawdownPct: number;
+  buyHoldMaxDrawdownPct: number;
+  sharpeRatio: number;
+  sortinoRatio: number;
+  calmarRatio: number;
+  omegaRatio: number;
+  ulcerIndex: number;
+  psrPct: number;
+  dsrPct: number;
+  var95Pct: number;
+  cvar95Pct: number;
+  winRatePct: number;
+  profitFactor: number;
+  tradeCount: number;
+  feeDragPct: number;
+  fundingPaidPct: number;
+  yearlyReturns: Record<string, number>;
+  crisisMetrics: {
+    covid2020: number | null;
+    ftxBear2022: number | null;
+    svbDepeg2023: number | null;
+    cycle2025_2026: number | null;
+  };
+  monteCarlo: Bot10YMonteCarlo;
+  latestSignal: {
+    date: string;
+    price: number;
+    targetAlloc: number;
+    reason: string;
+    regime: string;
+    garchVolAnnPct: number;
+    hurst: number;
+    ouZScore: number;
+  };
+  dataSource?: string;
+  glitchesFixed?: number;
+}
+
+export interface Bot10YClassSummary {
+  assetClass: Bot10YAssetClass;
+  mode: Bot10YMode;
+  pairCount: number;
+  avgReturnPct: number;
+  avgCagrPct: number;
+  avgAlphaPct: number;
+  avgMaxDdPct: number;
+  avgBhMaxDdPct: number;
+  avgSharpe: number;
+  positivePairs: number;
+  bestSym: string | null;
+  bestReturnPct: number;
+}
+
+export interface Bot10YEquityPoint {
+  date: string;
+  strategyEq: number;
+  buyHoldEq: number;
+}
+
+export interface Bot10YPortfolioSummary {
+  mode: Bot10YMode;
+  startDate: string;
+  endDate: string;
+  yearsCovered: number;
+  startingCapitalUsd: number;
+  endingStrategyUsd: number;
+  endingBuyHoldUsd: number;
+  totalReturnPct: number;
+  buyHoldReturnPct: number;
+  cagrPct: number;
+  buyHoldCagrPct: number;
+  maxDrawdownPct: number;
+  buyHoldMaxDrawdownPct: number;
+  sharpeRatio: number;
+  sortinoRatio: number;
+  monteCarlo: Bot10YMonteCarlo;
+  monthlyCurve: Bot10YEquityPoint[];
+}
+
+export interface Bot10YReport {
+  metadata: {
+    botName: string;
+    vercelComputePct: number;
+    executionRuntime: string;
+    modulesEmbedded: string[];
+    totalPairsTested: number;
+    totalRuns: number;
+    assetClassesCovered: number;
+    totalBarsAnalyzed: number;
+    totalGlitchesFixed: number;
+    computeTimeMs: number;
+    backtest10yProofHash: string;
+    generatedAt: string;
+  };
+  portfolios: Record<Bot10YMode, Bot10YPortfolioSummary>;
+  classSummary: Record<Bot10YMode, Bot10YClassSummary[]>;
+  pairs: Bot10YPairResult[];
+  executionRuntime?: string;
+  cfColo?: string;
+  vercelCpuSeconds?: number;
+}

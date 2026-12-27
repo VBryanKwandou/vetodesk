@@ -37,6 +37,7 @@ yarn-error.log*
 # vercel
 .vercel
 cloudflare-worker/dist/
+bot/data-cache/
 
 # typescript
 *.tsbuildinfo
@@ -44,3 +45,4 @@ next-env.d.ts
 
 .vercel
 cloudflare-worker/dist/
+bot/data-cache/

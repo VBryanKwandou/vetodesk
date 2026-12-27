@@ -23,12 +23,14 @@ import {
   FAMILY_LABELS,
   STRATEGY_FAMILIES,
   type Aperture500Report,
+  type Bot10YReport,
   type StrategyFamily,
   type VenueTrialReport,
 } from "@/lib/strategy/types";
 import type { StrategyAsset } from "@/lib/strategy/ohlcv";
 import { Aperture500Section } from "@/components/Aperture500Section";
 import { VenueTrialSection } from "@/components/VenueTrialSection";
+import { Bot10YSection } from "@/components/Bot10YSection";
 
 function EquityChart({
   points,
@@ -148,6 +150,8 @@ export default function StrategiesPage() {
   const [apertureError, setApertureError] = useState<string | null>(null);
   const [venueTrial, setVenueTrial] = useState<VenueTrialReport | null>(null);
   const [venueLoading, setVenueLoading] = useState(true);
+  const [bot10y, setBot10y] = useState<Bot10YReport | null>(null);
+  const [bot10yLoading, setBot10yLoading] = useState(true);
 
   const loadData = useCallback(
     async (targetAsset: StrategyAsset, cap: number) => {
@@ -216,6 +220,17 @@ export default function StrategiesPage() {
         // leave section gracefully unloaded on offline
       } finally {
         if (active) setVenueLoading(false);
+      }
+    })();
+    (async () => {
+      try {
+        const res = await fetch(apiUrl("/api/bot/10y-backtest"), { cache: "no-store" });
+        const json = await res.json();
+        if (res.ok && active) setBot10y(json as Bot10YReport);
+      } catch {
+        // leave section gracefully unloaded on offline
+      } finally {
+        if (active) setBot10yLoading(false);
       }
     })();
     return () => {
@@ -737,6 +752,8 @@ export default function StrategiesPage() {
           </>
         )
       )}
+
+      <Bot10YSection report={bot10y} loading={bot10yLoading} />
 
       <VenueTrialSection initialReport={venueTrial} loading={venueLoading} />
 
