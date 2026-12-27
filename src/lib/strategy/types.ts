@@ -30,19 +30,83 @@ export const FAMILY_LABELS: Record<StrategyFamily, string> = {
   REGIME_HYBRID_APOLLO_PRO: "Regime Hybrid Apollo Pro",
 };
 
+export type StrategyMethod =
+  | "METEORA_DLMM_LP"
+  | "SPOT"
+  | "XSTOCKS"
+  | "CROSSCHAIN"
+  | "ARBITRAGE"
+  | "BOT_ARBITRAGE"
+  | "FUTURES_LONG_SHORT"
+  | "DCA_FUTURES"
+  | "DCA_SPOT"
+  | "BOT_GRID"
+  | "BOT_MARTINGALE"
+  | "SPOT_GRID_BOT"
+  | "FUTURES_GRID_LONG"
+  | "FUTURES_GRID_SHORT"
+  | "FUTURES_GRID_NEUTRAL";
+
+export const STRATEGY_METHODS: readonly StrategyMethod[] = [
+  "METEORA_DLMM_LP",
+  "SPOT",
+  "XSTOCKS",
+  "CROSSCHAIN",
+  "ARBITRAGE",
+  "BOT_ARBITRAGE",
+  "FUTURES_LONG_SHORT",
+  "DCA_FUTURES",
+  "DCA_SPOT",
+  "BOT_GRID",
+  "BOT_MARTINGALE",
+  "SPOT_GRID_BOT",
+  "FUTURES_GRID_LONG",
+  "FUTURES_GRID_SHORT",
+  "FUTURES_GRID_NEUTRAL",
+] as const;
+
+export const METHOD_LABELS: Record<StrategyMethod, string> = {
+  METEORA_DLMM_LP: "Meteora DLMM LP",
+  SPOT: "Spot",
+  XSTOCKS: "xStocks (NVDAx/SPYx/TSLAx)",
+  CROSSCHAIN: "Crosschain (WBTC/cbBTC/WETH)",
+  ARBITRAGE: "Arbitrage (Basis/Peg)",
+  BOT_ARBITRAGE: "Bot Arbitrage (1ms)",
+  FUTURES_LONG_SHORT: "Futures Long / Short",
+  DCA_FUTURES: "DCA Futures",
+  DCA_SPOT: "DCA Spot",
+  BOT_GRID: "Bot Grid (Adaptive)",
+  BOT_MARTINGALE: "Bot Martingale (Capped)",
+  SPOT_GRID_BOT: "Spot Grid Bot",
+  FUTURES_GRID_LONG: "Futures Grid Long",
+  FUTURES_GRID_SHORT: "Futures Grid Short",
+  FUTURES_GRID_NEUTRAL: "Futures Grid Neutral",
+};
+
+export type StrategyDirectionMode =
+  | "LONG_ONLY"
+  | "SHORT_ONLY"
+  | "LONG_SHORT"
+  | "NEUTRAL"
+  | "LP_CONCENTRATED";
+
+export type PolicyTier =
+  | "VETODESK_SPOT_COMPLIANT"
+  | "FUTURES_REQUIRES_OPERATOR_UNLOCK";
+
 export type ApertureStrategyFamily =
   | StrategyFamily
+  | StrategyMethod
   | "MICROSTRUCTURE_FLOW_SCALPER"
   | "MTF_TREND_PULLBACK";
 
 export const ALL_APERTURE_FAMILIES: readonly ApertureStrategyFamily[] = [
-  ...STRATEGY_FAMILIES,
-  "MICROSTRUCTURE_FLOW_SCALPER",
-  "MTF_TREND_PULLBACK",
+  ...STRATEGY_METHODS,
 ] as const;
 
-export const APERTURE_FAMILY_LABELS: Record<ApertureStrategyFamily, string> = {
+export const APERTURE_FAMILY_LABELS: Record<string, string> = {
   ...FAMILY_LABELS,
+  ...METHOD_LABELS,
   MICROSTRUCTURE_FLOW_SCALPER: "Microstructure Flow Scalper",
   MTF_TREND_PULLBACK: "MTF Trend Pullback",
 };
@@ -70,7 +134,11 @@ export const TIMEFRAME_LABELS: Record<StrategyTimeframe, string> = {
 export interface ApertureStrategyRow {
   rank: number;
   id: string;
+  method: StrategyMethod;
   family: ApertureStrategyFamily;
+  asset: string;
+  directionMode: StrategyDirectionMode;
+  leverage: number;
   timeframe: StrategyTimeframe;
   label: string;
   params: Record<string, number | string | boolean>;
@@ -88,13 +156,44 @@ export interface ApertureStrategyRow {
   winRatePct: number;
   tradeCount: number;
   feeDragSol: number;
+  fundingPaidSol: number;
   vetoDeskRiskCompliant: boolean;
+  policyTier: PolicyTier;
   macroLongTermReturnPct: number | null;
   macroMaxDrawdownPct: number | null;
   macroSharpe: number | null;
   macroDays: number | null;
   frictionBps: number;
   survivalScore: number;
+}
+
+export interface ApertureMethodSummary {
+  method: StrategyMethod;
+  evaluatedCount: number;
+  qualifiedCount: number;
+  selectedCount: number;
+  avgReturnPct: number;
+  oosPositiveRatePct: number;
+  spotCompliantCount: number;
+  bestStrategyId: string | null;
+  bestAsset: string | null;
+  bestTimeframe: StrategyTimeframe | null;
+  bestEndingSol: number;
+  bestNetReturnPct: number;
+  bestMaxDrawdownPct: number;
+}
+
+export interface ApertureAssetSummary {
+  symbol: string;
+  label: string;
+  mint: string;
+  category: string;
+  raw1mBars: number;
+  clean1mBars: number;
+  closeSpikesSanitized: number;
+  startPriceUsd: number;
+  endPriceUsd: number;
+  buyHoldReturnPct: number;
 }
 
 export interface ApertureTimeframeSummary {
@@ -163,6 +262,8 @@ export interface ApertureMetadata {
   totalStrategiesEvaluated: number;
   totalQualifiedSurvivors: number;
   selectedSurvivorsCount: number;
+  methodsCoveredCount?: number;
+  assetsCoveredCount?: number;
   vetoDeskCompliantInTop500: number;
   oosPositiveInTop500: number;
   computeTimeMs: number;
@@ -173,6 +274,8 @@ export interface ApertureMetadata {
 export interface Aperture500Report {
   metadata: ApertureMetadata;
   latencyProof: ApertureLatencyProof;
+  assetSummary: ApertureAssetSummary[];
+  methodSummary: ApertureMethodSummary[];
   timeframeSummary: ApertureTimeframeSummary[];
   familySummary: ApertureFamilySummary[];
   totalMatching?: number;

@@ -953,6 +953,9 @@ const worker = {
       if (path === "/api/strategy/aperture-500" && request.method === "GET") {
         const dataset = aperture500Data as unknown as Aperture500Report;
         const tfParam = (url.searchParams.get("timeframe") || "ALL").toLowerCase();
+        const methodParam = (url.searchParams.get("method") || "ALL").toUpperCase();
+        const assetParam = (url.searchParams.get("asset") || "ALL").toLowerCase();
+        const policyParam = (url.searchParams.get("policyTier") || "ALL").toUpperCase();
         const familyParam = (url.searchParams.get("family") || "ALL").toUpperCase();
         const searchParam = (url.searchParams.get("search") || "").trim().toLowerCase();
         const compliantOnly =
@@ -965,10 +968,13 @@ const worker = {
 
         const filtered = dataset.strategies.filter((row) => {
           if (tfParam !== "all" && row.timeframe.toLowerCase() !== tfParam) return false;
+          if (methodParam !== "ALL" && (row.method || "").toUpperCase() !== methodParam) return false;
+          if (assetParam !== "all" && (row.asset || "").toLowerCase() !== assetParam) return false;
+          if (policyParam !== "ALL" && (row.policyTier || "").toUpperCase() !== policyParam) return false;
           if (familyParam !== "ALL" && row.family.toUpperCase() !== familyParam) return false;
           if (compliantOnly && !row.vetoDeskRiskCompliant) return false;
           if (searchParam) {
-            const hay = `${row.id} ${row.label} ${row.family} ${row.timeframe}`.toLowerCase();
+            const hay = `${row.id} ${row.method} ${row.asset} ${row.directionMode} ${row.label} ${row.family} ${row.timeframe}`.toLowerCase();
             if (!hay.includes(searchParam)) return false;
           }
           return true;
@@ -979,6 +985,8 @@ const worker = {
           {
             metadata: dataset.metadata,
             latencyProof: dataset.latencyProof,
+            assetSummary: dataset.assetSummary ?? [],
+            methodSummary: dataset.methodSummary ?? [],
             timeframeSummary: dataset.timeframeSummary,
             familySummary: dataset.familySummary,
             totalMatching: filtered.length,

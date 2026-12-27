@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sanitizeRpcHost } from "@/lib/rpc/multi-rpc";
 import { STRATEGY_FAMILIES, runStrategyOptimization } from "@/lib/strategy/engine";
 import { OhlcvCandle, OhlcvDataset } from "@/lib/strategy/ohlcv";
-import type { Aperture500Report } from "@/lib/strategy/types";
+import { STRATEGY_METHODS, type Aperture500Report } from "@/lib/strategy/types";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -71,11 +71,17 @@ describe("1000 SOL Multi-Strategy Optimizer & Multi-RPC Sanitizer", () => {
     expect(data.strategies).toHaveLength(500);
     expect(data.metadata.archiveProofHash).toMatch(/^[a-f0-9]{64}$/);
     expect(data.metadata.clean1mBars).toBeGreaterThanOrEqual(10_000);
-    expect(data.latencyProof.totalSolTicksAnalyzed).toBeGreaterThan(10_000);
+    expect(data.latencyProof.totalSolTicksAnalyzed).toBeGreaterThan(1_000_000);
+    expect(data.methodSummary).toHaveLength(STRATEGY_METHODS.length);
 
     const tfs = new Set(data.strategies.map((s) => s.timeframe));
     for (const tf of ["1m", "5m", "15m", "1h", "4h", "1d"]) {
       expect(tfs.has(tf as Aperture500Report["strategies"][number]["timeframe"])).toBe(true);
+    }
+
+    const methods = new Set(data.strategies.map((s) => s.method));
+    for (const m of STRATEGY_METHODS) {
+      expect(methods.has(m)).toBe(true);
     }
 
     for (const row of data.strategies) {
