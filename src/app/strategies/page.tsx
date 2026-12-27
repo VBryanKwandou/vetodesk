@@ -24,9 +24,11 @@ import {
   STRATEGY_FAMILIES,
   type Aperture500Report,
   type StrategyFamily,
+  type VenueTrialReport,
 } from "@/lib/strategy/types";
 import type { StrategyAsset } from "@/lib/strategy/ohlcv";
 import { Aperture500Section } from "@/components/Aperture500Section";
+import { VenueTrialSection } from "@/components/VenueTrialSection";
 
 function EquityChart({
   points,
@@ -144,6 +146,8 @@ export default function StrategiesPage() {
   const [apertureReport, setApertureReport] = useState<Aperture500Report | null>(null);
   const [apertureLoading, setApertureLoading] = useState(true);
   const [apertureError, setApertureError] = useState<string | null>(null);
+  const [venueTrial, setVenueTrial] = useState<VenueTrialReport | null>(null);
+  const [venueLoading, setVenueLoading] = useState(true);
 
   const loadData = useCallback(
     async (targetAsset: StrategyAsset, cap: number) => {
@@ -201,6 +205,17 @@ export default function StrategiesPage() {
         }
       } finally {
         if (active) setApertureLoading(false);
+      }
+    })();
+    (async () => {
+      try {
+        const res = await fetch(apiUrl("/api/strategy/venue-trial"), { cache: "no-store" });
+        const json = await res.json();
+        if (res.ok && active) setVenueTrial(json as VenueTrialReport);
+      } catch {
+        // leave section gracefully unloaded on offline
+      } finally {
+        if (active) setVenueLoading(false);
       }
     })();
     return () => {
@@ -722,6 +737,8 @@ export default function StrategiesPage() {
           </>
         )
       )}
+
+      <VenueTrialSection initialReport={venueTrial} loading={venueLoading} />
 
       <Aperture500Section
         report={apertureReport}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sanitizeRpcHost } from "@/lib/rpc/multi-rpc";
 import { STRATEGY_FAMILIES, runStrategyOptimization } from "@/lib/strategy/engine";
 import { OhlcvCandle, OhlcvDataset } from "@/lib/strategy/ohlcv";
-import { STRATEGY_METHODS, type Aperture500Report } from "@/lib/strategy/types";
+import { STRATEGY_METHODS, type Aperture500Report, type VenueTrialReport } from "@/lib/strategy/types";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -90,5 +90,20 @@ describe("1000 SOL Multi-Strategy Optimizer & Multi-RPC Sanitizer", () => {
       expect(Number.isFinite(row.sharpeRatio)).toBe(true);
       expect(row.maxDrawdownPct).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  it("persists verified Jupiter, DEX, CEX/Perp, and Solana Devnet trial receipt", () => {
+    const filePath = path.join(process.cwd(), "cloudflare-worker", "src", "venue-trial-data.json");
+    expect(fs.existsSync(filePath)).toBe(true);
+    const trial = JSON.parse(fs.readFileSync(filePath, "utf8")) as VenueTrialReport;
+
+    expect(trial.trialHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(trial.jupiterQuotes.length).toBeGreaterThanOrEqual(5);
+    expect(trial.jupiterQuotes.some((q) => q.swapInstructionsOk && q.swapProgramId?.startsWith("JUP6"))).toBe(true);
+    expect(trial.dexPools.length).toBeGreaterThanOrEqual(4);
+    expect(trial.dexPools.some((p) => p.venue.includes("Meteora"))).toBe(true);
+    expect(trial.cexPerpVenues.length).toBeGreaterThanOrEqual(3);
+    expect(trial.methodTickets).toHaveLength(15);
+    expect(trial.devnetTrial.slot).toBeGreaterThan(0);
   });
 });

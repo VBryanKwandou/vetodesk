@@ -284,3 +284,123 @@ export interface Aperture500Report {
   cfColo?: string;
   vercelCpuSeconds?: number;
 }
+
+export interface JupiterQuoteTrial {
+  label: string;
+  pair: string;
+  inAmountUi: number;
+  outAmountUi: number;
+  effectivePrice: number;
+  priceImpactPct: number;
+  slippageBps: number;
+  routeLabels: string[];
+  dexFilter: string | null;
+  status: "LIVE" | "ERROR";
+  latencyMs: number;
+  swapInstructionsOk: boolean;
+  swapProgramId: string | null;
+  setupInstructionsCount: number;
+  computeBudgetInstructionsCount: number;
+  addressLookupTablesCount: number;
+  swapIxLatencyMs: number | null;
+  error?: string;
+}
+
+export interface DexPoolSnapshot {
+  venue: string;
+  poolAddress: string;
+  pair: string;
+  tvlUsd: number;
+  volume24hUsd: number;
+  fees24hUsd: number;
+  feeBps: number;
+  aprPct: number;
+  currentPrice: number;
+  latencyMs: number;
+  status: "LIVE" | "ERROR";
+}
+
+export interface CexPerpSnapshot {
+  venue: string;
+  symbol: string;
+  kind: "CEX_PERP" | "DEX_PERP" | "CEX_SPOT";
+  bid: number;
+  ask: number;
+  mid: number;
+  spreadBps: number;
+  fundingRateBps8h: number | null;
+  volume24hUsd: number | null;
+  openInterestUsd: number | null;
+  latencyMs: number;
+  status: "LIVE" | "ERROR";
+}
+
+export interface ArbitrageSnapshot {
+  venuesCompared: number;
+  bestBuyVenue: string | null;
+  bestBuyPrice: number;
+  bestSellVenue: string | null;
+  bestSellPrice: number;
+  rawSpreadBps: number;
+  estimatedFeesAndSlipBps: number;
+  netArbBps: number;
+  actionable: boolean;
+}
+
+export interface MethodTrialTicket {
+  method: StrategyMethod;
+  strategyId: string;
+  timeframe: StrategyTimeframe;
+  asset: string;
+  venue: string;
+  directionMode: StrategyDirectionMode;
+  leverage: number;
+  backtestNetReturnPct: number;
+  backtestMaxDdPct: number;
+  liveEntryPrice: number;
+  paperAllocSol: number;
+  stopPrice: number;
+  takeProfitPrice: number;
+  jitoSolRate: number | null;
+  trialStatus: "PAPER_DRY_RUN_VERIFIED" | "REQUIRES_OPERATOR_FUTURES_UNLOCK";
+}
+
+export interface DevnetTrialReceipt {
+  network: string;
+  rpcHost: string;
+  signerPubkey: string;
+  ephemeralKeypair: boolean;
+  balanceSol: number;
+  slot: number;
+  epoch: number;
+  blockhash: string;
+  feeLamports: number;
+  memoProgramId: string;
+  memoText: string;
+  proofStatus: "CONFIRMED_ON_CHAIN" | "SIMULATED_ON_LIVE_DEVNET_RPC";
+  txSignature: string | null;
+  explorerUrl: string | null;
+  simulationErr: string | null;
+  simulationLogs?: string[];
+  note: string;
+}
+
+export interface VenueTrialReport {
+  generatedAt: string;
+  computeTimeMs: number;
+  apertureArchiveHash: string;
+  strategiesReferenced: number;
+  methodsCovered: number;
+  trialHash: string;
+  slippage1msBps: number;
+  jupiterQuotes: JupiterQuoteTrial[];
+  dexPools: DexPoolSnapshot[];
+  cexPerpVenues: CexPerpSnapshot[];
+  arbitrageSnapshot: ArbitrageSnapshot;
+  methodTickets: MethodTrialTicket[];
+  devnetTrial: DevnetTrialReceipt;
+  liveRefreshed?: boolean;
+  executionRuntime?: string;
+  cfColo?: string;
+  vercelCpuSeconds?: number;
+}
