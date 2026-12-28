@@ -1416,6 +1416,38 @@ const worker = {
         return jsonResponse({ deleted: true, id: bindingId }, 200, cfColo);
       }
 
+      // === NEON AUDIT EVENTS STREAM (ALERTS TAB) ===
+      if (path === "/api/audit/events" && request.method === "GET") {
+        const session = await requireAuthSession(request, env);
+        if (!session) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
+        const sql = getSql(env);
+        const rows = (await sql`
+          SELECT id, user_id, event_type, actor, detail, metadata_json, created_at
+          FROM vetodesk_audit_events
+          WHERE user_id = ${session.user.id} OR user_id IS NULL
+          ORDER BY created_at DESC
+          LIMIT 40
+        `) as Array<Record<string, unknown>>;
+        return jsonResponse(
+          {
+            events: rows.map((r) => ({
+              id: r.id,
+              userId: r.user_id ?? null,
+              eventType: r.event_type,
+              actor: r.actor,
+              detail: r.detail,
+              metadata: r.metadata_json ?? {},
+              createdAt: String(r.created_at),
+            })),
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo
+        );
+      }
+
       // === NEON-BACKED BOT DEPLOYMENT CONFIGS ===
       if (path === "/api/bots/configs" && request.method === "GET") {
         const session = await requireAuthSession(request, env);
@@ -1477,6 +1509,10 @@ const worker = {
           maxDrawdownCapPct?: number;
           backtestReturnPct?: number | null;
           backtestSharpe?: number | null;
+          gridLevels?: number | null;
+          takeProfitPct?: number | null;
+          stopLossPct?: number | null;
+          directionMode?: string | null;
         };
         const strategyId = String(body.strategyId || "").trim().slice(0, 80);
         const strategyName = String(body.strategyName || strategyId).trim().slice(0, 140);
@@ -1504,6 +1540,14 @@ const worker = {
         const id = `bot_${randomHex(6)}`;
         const retVal = Number.isFinite(Number(body.backtestReturnPct)) ? Number(body.backtestReturnPct) : null;
         const shVal = Number.isFinite(Number(body.backtestSharpe)) ? Number(body.backtestSharpe) : null;
+        const dirTag =
+          body.directionMode === "LONG" || body.directionMode === "SHORT" || body.directionMode === "NEUTRAL" || body.directionMode === "SPOT"
+            ? body.directionMode
+            : "ARMED";
+        const signalSummary =
+          body.gridLevels || body.takeProfitPct || body.stopLossPct
+            ? `${dirTag} (G${body.gridLevels ?? "-"} TP${body.takeProfitPct ?? "-"}% SL${body.stopLossPct ?? "-"}%)`
+            : dirTag;
         await sql`
           INSERT INTO vetodesk_bot_deployments (
             id, user_id, binding_id, strategy_id, strategy_name, method, pair,
@@ -1513,15 +1557,25 @@ const worker = {
           VALUES (
             ${id}, ${session.user.id}, ${bindingId}, ${strategyId}, ${strategyName},
             ${method}, ${pair}, ${timeframe}, ${capitalUsd}, ${safeMaxDd},
-            'ACTIVE', ${retVal}, ${shVal}, 'ARMED'
+            'ACTIVE', ${retVal}, ${shVal}, ${signalSummary}
           )
         `;
         await recordNeonAuditEvent(env, {
           userId: session.user.id,
           eventType: "BOT_DEPLOYED",
           actor: session.user.username,
-          detail: `Deployed bot ${strategyName} (${method} ${pair}) with $${capitalUsd} capital.`,
-          metadata: { botId: id, bindingId, method, pair, capitalUsd },
+          detail: `Deployed bot ${strategyName} (${method} ${pair}, ${signalSummary}) with $${capitalUsd} capital.`,
+          metadata: {
+            botId: id,
+            bindingId,
+            method,
+            pair,
+            capitalUsd,
+            gridLevels: body.gridLevels ?? null,
+            takeProfitPct: body.takeProfitPct ?? null,
+            stopLossPct: body.stopLossPct ?? null,
+            directionMode: dirTag,
+          },
         });
         return jsonResponse(
           {
@@ -1538,7 +1592,7 @@ const worker = {
               status: "ACTIVE",
               backtestReturnPct: retVal,
               backtestSharpe: shVal,
-              lastSignal: "ARMED",
+              lastSignal: signalSummary,
               createdAt: new Date().toISOString(),
             },
           },

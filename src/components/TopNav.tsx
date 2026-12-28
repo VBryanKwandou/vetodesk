@@ -192,7 +192,7 @@ export function TopNav() {
 
       {/* Mobile Nav Strip */}
       <div
-        className="flex md:hidden items-center justify-around border-t px-2 py-1.5 text-xs"
+        className="flex md:hidden items-center gap-1 overflow-x-auto whitespace-nowrap border-t px-2 py-1.5 text-xs"
         style={{ borderColor: "var(--border-hairline)" }}
       >
         {navItems.map((item) => {
@@ -201,7 +201,7 @@ export function TopNav() {
             <Link
               key={item.href}
               href={item.href}
-              className="inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium"
+              className="inline-flex shrink-0 items-center gap-1 rounded px-2.5 py-1 font-medium"
               style={{
                 color: active ? "var(--action-primary)" : "var(--ink-secondary)",
                 fontWeight: active ? 700 : 500,

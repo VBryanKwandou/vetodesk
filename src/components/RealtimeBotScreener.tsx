@@ -503,7 +503,7 @@ export function RealtimeBotScreener() {
             style={{
               borderColor: mode === "SPOT_1X_VETODESK" ? "var(--action-primary)" : "var(--border-strong)",
               backgroundColor: mode === "SPOT_1X_VETODESK" ? "var(--action-primary)" : "var(--bg-surface)",
-              color: mode === "SPOT_1X_VETODESK" ? "#ffffff" : "var(--ink-primary)",
+              color: mode === "SPOT_1X_VETODESK" ? "var(--on-action-primary)" : "var(--ink-primary)",
             }}
           >
             1x Spot (VetoDesk Compliant)
@@ -515,7 +515,7 @@ export function RealtimeBotScreener() {
             style={{
               borderColor: mode === "LONG_SHORT_PERP_FX" ? "var(--action-primary)" : "var(--border-strong)",
               backgroundColor: mode === "LONG_SHORT_PERP_FX" ? "var(--action-primary)" : "var(--bg-surface)",
-              color: mode === "LONG_SHORT_PERP_FX" ? "#ffffff" : "var(--ink-primary)",
+              color: mode === "LONG_SHORT_PERP_FX" ? "var(--on-action-primary)" : "var(--ink-primary)",
             }}
           >
             Long / Short (FX &amp; Perp)
@@ -687,7 +687,7 @@ export function RealtimeBotScreener() {
                 style={{
                   borderColor: on ? "var(--action-primary)" : "var(--border-strong)",
                   backgroundColor: on ? "var(--action-primary)" : "var(--bg-surface)",
-                  color: on ? "#ffffff" : "var(--ink-primary)",
+                  color: on ? "var(--on-action-primary)" : "var(--ink-primary)",
                 }}
               >
                 {tab.label}
@@ -724,7 +724,7 @@ export function RealtimeBotScreener() {
                 style={{
                   borderColor: classFilter === "ALL" ? "var(--action-primary)" : "var(--border-strong)",
                   backgroundColor: classFilter === "ALL" ? "var(--action-primary)" : "var(--bg-surface)",
-                  color: classFilter === "ALL" ? "#ffffff" : "var(--ink-primary)",
+                  color: classFilter === "ALL" ? "var(--on-action-primary)" : "var(--ink-primary)",
                 }}
               >
                 ALL (25)
@@ -738,7 +738,7 @@ export function RealtimeBotScreener() {
                   style={{
                     borderColor: classFilter === cls ? "var(--action-primary)" : "var(--border-strong)",
                     backgroundColor: classFilter === cls ? "var(--action-primary)" : "var(--bg-surface)",
-                    color: classFilter === cls ? "#ffffff" : "var(--ink-primary)",
+                    color: classFilter === cls ? "var(--on-action-primary)" : "var(--ink-primary)",
                   }}
                 >
                   {BOT_ASSET_CLASS_LABELS[cls]}

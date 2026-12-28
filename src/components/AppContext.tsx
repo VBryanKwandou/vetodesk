@@ -53,7 +53,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [lang, setLangState] = useState<LanguageCode>("en");
-  const [theme, setThemeState] = useState<ThemeMode>("light");
+  const [theme, setThemeState] = useState<ThemeMode>("dark");
   const [takeOverContext, setTakeOverContext] = useState<string | null>(null);
   const [walkthroughOpen, setWalkthroughOpen] = useState(false);
 
@@ -97,7 +97,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setThemeState(savedTheme);
       document.documentElement.setAttribute("data-theme", savedTheme);
     } else {
-      document.documentElement.setAttribute("data-theme", "light");
+      document.documentElement.setAttribute("data-theme", "dark");
     }
     if (savedLang === "en" || savedLang === "id" || savedLang === "ja") {
       setLangState(savedLang);

@@ -182,7 +182,7 @@ export function Bot10YSection({
             style={{
               borderColor: mode === "SPOT_1X_VETODESK" ? "var(--action-primary)" : "var(--border-strong)",
               backgroundColor: mode === "SPOT_1X_VETODESK" ? "var(--action-primary)" : "var(--bg-surface)",
-              color: mode === "SPOT_1X_VETODESK" ? "#ffffff" : "var(--ink-primary)",
+              color: mode === "SPOT_1X_VETODESK" ? "var(--on-action-primary)" : "var(--ink-primary)",
             }}
           >
             1x Spot (VetoDesk)
@@ -194,7 +194,7 @@ export function Bot10YSection({
             style={{
               borderColor: mode === "LONG_SHORT_PERP_FX" ? "var(--action-primary)" : "var(--border-strong)",
               backgroundColor: mode === "LONG_SHORT_PERP_FX" ? "var(--action-primary)" : "var(--bg-surface)",
-              color: mode === "LONG_SHORT_PERP_FX" ? "#ffffff" : "var(--ink-primary)",
+              color: mode === "LONG_SHORT_PERP_FX" ? "var(--on-action-primary)" : "var(--ink-primary)",
             }}
           >
             Long / Short (FX &amp; Perp)

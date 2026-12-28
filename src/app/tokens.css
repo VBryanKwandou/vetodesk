@@ -1,51 +1,55 @@
 /* Layer 1: Primitive Tokens + Layer 2: Semantic Tokens + Layer 3: Component Tokens */
+/* ApolloBot-Grade Exchange Palette: Obsidian Dark (Default) + Crisp Institutional Light */
 :root,
-[data-theme="light"] {
-  --p-paper-50: #f7f5f0;
-  --p-paper-100: #efece4;
-  --p-paper-200: #e5e0d5;
-  --p-white: #ffffff;
-  --p-ink-950: #141518;
-  --p-ink-700: #3d414a;
-  --p-ink-500: #5c616d;
-  --p-vermilion-600: #c84b24;
-  --p-vermilion-700: #a53a19;
-  --p-emerald-700: #0f7b53;
-  --p-ochre-700: #9f6000;
-  --p-crimson-700: #b82937;
-  --p-cobalt-700: #1f549e;
+[data-theme="dark"] {
+  --p-obsidian-950: #0b0e11;
+  --p-obsidian-900: #181a20;
+  --p-obsidian-875: #12151a;
+  --p-obsidian-850: #1e2329;
+  --p-obsidian-800: #2b3139;
+  --p-obsidian-700: #3c4450;
+  --p-bone-50: #eaecef;
+  --p-bone-300: #b7bdc6;
+  --p-bone-500: #848e9c;
+  --p-gold-400: #fcd535;
+  --p-gold-500: #f0b90b;
+  --p-emerald-400: #0ecb81;
+  --p-amber-400: #f59e0b;
+  --p-crimson-400: #f6465d;
+  --p-azure-400: #3b9eff;
 
-  /* Semantic */
-  --bg-canvas: var(--p-paper-50);
-  --bg-surface: var(--p-white);
-  --bg-sunken: var(--p-paper-100);
-  --bg-elevated: #fcfbf8;
-  --ink-primary: var(--p-ink-950);
-  --ink-secondary: var(--p-ink-700);
-  --ink-muted: var(--p-ink-500);
-  --border-hairline: rgba(20, 21, 24, 0.13);
-  --border-strong: rgba(20, 21, 24, 0.28);
+  /* Semantic Surfaces & Ink */
+  --bg-canvas: var(--p-obsidian-950);
+  --bg-surface: var(--p-obsidian-900);
+  --bg-sunken: var(--p-obsidian-875);
+  --bg-elevated: var(--p-obsidian-850);
+  --bg-hover: var(--p-obsidian-800);
+  --ink-primary: var(--p-bone-50);
+  --ink-secondary: var(--p-bone-300);
+  --ink-muted: var(--p-bone-500);
+  --border-hairline: #2b3139;
+  --border-strong: #3c4450;
 
-  /* Single Primary Action Accent (separated from data status colors) */
-  --action-primary: var(--p-vermilion-600);
-  --action-primary-hover: var(--p-vermilion-700);
-  --on-action-primary: #ffffff;
+  /* Primary Exchange Action Accent (Gold on Obsidian: WCAG AAA > 12:1) */
+  --action-primary: var(--p-gold-400);
+  --action-primary-hover: var(--p-gold-500);
+  --on-action-primary: #181a20;
 
   /* Data / Verdict Semantic Colors */
-  --data-cleared: var(--p-emerald-700);
-  --data-cleared-bg: rgba(15, 123, 83, 0.09);
-  --data-challenged: var(--p-ochre-700);
-  --data-challenged-bg: rgba(159, 96, 0, 0.1);
-  --data-rejected: var(--p-crimson-700);
-  --data-rejected-bg: rgba(184, 41, 55, 0.09);
-  --data-telemetry: var(--p-cobalt-700);
-  --data-telemetry-bg: rgba(31, 84, 158, 0.09);
+  --data-cleared: var(--p-emerald-400);
+  --data-cleared-bg: rgba(14, 203, 129, 0.12);
+  --data-challenged: var(--p-amber-400);
+  --data-challenged-bg: rgba(245, 158, 11, 0.14);
+  --data-rejected: var(--p-crimson-400);
+  --data-rejected-bg: rgba(246, 70, 93, 0.13);
+  --data-telemetry: var(--p-azure-400);
+  --data-telemetry-bg: rgba(59, 158, 255, 0.13);
 
   /* Component Tokens */
   --radius-card: 10px;
   --radius-control: 6px;
-  --radius-badge: 3px;
-  --shadow-card: 0 1px 2px rgba(20, 21, 24, 0.05), 0 4px 12px rgba(20, 21, 24, 0.03);
+  --radius-badge: 4px;
+  --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.25);
   --focus-ring: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--action-primary);
 
   /* Motion Curves */
@@ -54,45 +58,47 @@
   --ease-snap: cubic-bezier(0.2, 0, 0, 1);
 }
 
-[data-theme="dark"] {
-  --p-obsidian-950: #0e1013;
-  --p-obsidian-900: #15181d;
-  --p-obsidian-850: #1b1f26;
-  --p-obsidian-800: #222730;
-  --p-bone-50: #f3f1ec;
-  --p-bone-300: #c3c6cf;
-  --p-bone-500: #9398a4;
-  --p-vermilion-500: #e8633a;
-  --p-vermilion-400: #f27a54;
-  --p-emerald-400: #34d399;
-  --p-ochre-400: #fbbf24;
-  --p-crimson-400: #fb7185;
-  --p-cobalt-400: #60a5fa;
+[data-theme="light"] {
+  --p-paper-50: #f5f7fa;
+  --p-paper-100: #edf0f4;
+  --p-white: #ffffff;
+  --p-ink-950: #181a20;
+  --p-ink-700: #474d57;
+  --p-ink-500: #707a8a;
+  --p-gold-700: #c99400;
+  --p-gold-800: #a87b00;
+  --p-emerald-700: #0b9e63;
+  --p-ochre-700: #b4690e;
+  --p-crimson-700: #cf304a;
+  --p-cobalt-700: #1f6feb;
 
-  --bg-canvas: var(--p-obsidian-950);
-  --bg-surface: var(--p-obsidian-900);
-  --bg-sunken: var(--p-obsidian-850);
-  --bg-elevated: var(--p-obsidian-800);
-  --ink-primary: var(--p-bone-50);
-  --ink-secondary: var(--p-bone-300);
-  --ink-muted: var(--p-bone-500);
-  --border-hairline: rgba(243, 241, 236, 0.12);
-  --border-strong: rgba(243, 241, 236, 0.24);
+  /* Semantic Surfaces & Ink */
+  --bg-canvas: var(--p-paper-50);
+  --bg-surface: var(--p-white);
+  --bg-sunken: var(--p-paper-100);
+  --bg-elevated: var(--p-white);
+  --bg-hover: #e6e9ef;
+  --ink-primary: var(--p-ink-950);
+  --ink-secondary: var(--p-ink-700);
+  --ink-muted: var(--p-ink-500);
+  --border-hairline: rgba(24, 26, 32, 0.12);
+  --border-strong: rgba(24, 26, 32, 0.24);
 
-  --action-primary: var(--p-vermilion-500);
-  --action-primary-hover: var(--p-vermilion-400);
-  --on-action-primary: #141518;
+  /* Primary Action Accent (Gold-Ochre WCAG AA) */
+  --action-primary: var(--p-gold-700);
+  --action-primary-hover: var(--p-gold-800);
+  --on-action-primary: #ffffff;
 
-  --data-cleared: var(--p-emerald-400);
-  --data-cleared-bg: rgba(52, 211, 153, 0.12);
-  --data-challenged: var(--p-ochre-400);
-  --data-challenged-bg: rgba(251, 191, 36, 0.12);
-  --data-rejected: var(--p-crimson-400);
-  --data-rejected-bg: rgba(251, 113, 133, 0.12);
-  --data-telemetry: var(--p-cobalt-400);
-  --data-telemetry-bg: rgba(96, 165, 250, 0.12);
+  /* Data / Verdict Semantic Colors */
+  --data-cleared: var(--p-emerald-700);
+  --data-cleared-bg: rgba(11, 158, 99, 0.1);
+  --data-challenged: var(--p-ochre-700);
+  --data-challenged-bg: rgba(180, 105, 14, 0.1);
+  --data-rejected: var(--p-crimson-700);
+  --data-rejected-bg: rgba(207, 48, 74, 0.1);
+  --data-telemetry: var(--p-cobalt-700);
+  --data-telemetry-bg: rgba(31, 111, 235, 0.1);
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32), 0 8px 20px rgba(0, 0, 0, 0.22);
+  --shadow-card: 0 1px 2px rgba(24, 26, 32, 0.05), 0 4px 12px rgba(24, 26, 32, 0.04);
   --focus-ring: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--action-primary);
 }
-

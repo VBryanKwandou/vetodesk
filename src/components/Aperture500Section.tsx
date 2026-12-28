@@ -474,7 +474,7 @@ export function Aperture500Section({
             style={{
               borderColor: tfFilter === "ALL" ? "var(--action-primary)" : "var(--border-strong)",
               backgroundColor: tfFilter === "ALL" ? "var(--action-primary)" : "var(--bg-surface)",
-              color: tfFilter === "ALL" ? "#ffffff" : "var(--ink-primary)",
+              color: tfFilter === "ALL" ? "var(--on-action-primary)" : "var(--ink-primary)",
             }}
           >
             ALL ({metadata.selectedSurvivorsCount})
@@ -493,7 +493,7 @@ export function Aperture500Section({
                 style={{
                   borderColor: active ? "var(--action-primary)" : "var(--border-strong)",
                   backgroundColor: active ? "var(--action-primary)" : "var(--bg-surface)",
-                  color: active ? "#ffffff" : "var(--ink-primary)",
+                  color: active ? "var(--on-action-primary)" : "var(--ink-primary)",
                 }}
               >
                 {tf}
