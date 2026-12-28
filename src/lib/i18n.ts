@@ -5,6 +5,7 @@ export interface TranslationBundle {
   navOverview: string;
   navDesk: string;
   navScreener: string;
+  navExchanges: string;
   navStrategies: string;
   navLedger: string;
   navArchitecture: string;
@@ -48,6 +49,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     navOverview: "Overview",
     navDesk: "Command Desk",
     navScreener: "Live Screener",
+    navExchanges: "Exchange APIs",
     navStrategies: "1000 SOL Lab",
     navLedger: "Ledger & Devnet",
     navArchitecture: "Architecture",
@@ -95,6 +97,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     navOverview: "Ringkasan",
     navDesk: "Meja Komando",
     navScreener: "Screener Bot",
+    navExchanges: "API Bursa",
     navStrategies: "Lab 1000 SOL",
     navLedger: "Buku Besar & Devnet",
     navArchitecture: "Arsitektur",
@@ -142,6 +145,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     navOverview: "概要",
     navDesk: "コマンドデスク",
     navScreener: "ライブ監視",
+    navExchanges: "取引所API",
     navStrategies: "1000 SOL検証",
     navLedger: "台帳とDevnet",
     navArchitecture: "設計仕様",

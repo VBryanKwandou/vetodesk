@@ -14,6 +14,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useAppContext } from "@/components/AppContext";
+import { OperatorLoginGate } from "@/components/OperatorLoginGate";
 import { apiUrl } from "@/lib/api-client";
 import { formatUtcTimestamp } from "@/lib/format";
 import { AuditRecord, DeskDashboard, WorkspaceFolder } from "@/lib/desk/types";
@@ -35,7 +36,7 @@ interface SolanaWindowProvider {
   connect: () => Promise<{ publicKey: { toString: () => string } }>;
 }
 
-export default function LedgerPage() {
+function LedgerPageInner() {
   const { t, openTakeOver } = useAppContext();
   const [dashboard, setDashboard] = useState<DeskDashboard | null>(null);
   const [workspaceIndex, setWorkspaceIndex] = useState<Record<WorkspaceFolder, string[]> | null>(
@@ -495,3 +496,12 @@ export default function LedgerPage() {
   );
 }
 
+
+
+export default function LedgerPage() {
+  return (
+    <OperatorLoginGate>
+      <LedgerPageInner />
+    </OperatorLoginGate>
+  );
+}

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useAppContext } from "@/components/AppContext";
 import { ChiefOfStaffDashboard } from "@/components/ChiefOfStaffDashboard";
+import { OperatorLoginGate } from "@/components/OperatorLoginGate";
 import { apiUrl } from "@/lib/api-client";
 import { formatCryptoUsd, formatSignedUsd, formatUtcTimestamp } from "@/lib/format";
 import { DeskDashboard, SkepticReview, TradeTicket } from "@/lib/desk/types";
@@ -27,7 +28,7 @@ interface ScanTrace {
   ticket: TradeTicket | null;
 }
 
-export default function DeskPage() {
+function DeskPageInner() {
   const { t, openTakeOver } = useAppContext();
   const [dashboard, setDashboard] = useState<DeskDashboard | null>(null);
   const [loading, setLoading] = useState(true);
@@ -737,5 +738,14 @@ export default function DeskPage() {
         </section>
       )}
     </div>
+  );
+}
+
+
+export default function DeskPage() {
+  return (
+    <OperatorLoginGate>
+      <DeskPageInner />
+    </OperatorLoginGate>
   );
 }

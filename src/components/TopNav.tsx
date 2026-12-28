@@ -3,20 +3,31 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpen, Globe, Moon, Play, ShieldAlert, Sun } from "lucide-react";
+import { BookOpen, Database, Globe, LogOut, Moon, Play, ShieldAlert, Sun } from "lucide-react";
 import { useAppContext } from "./AppContext";
 import { BrandMark } from "./BrandMark";
 import { LanguageCode } from "@/lib/i18n";
 
 export function TopNav() {
   const pathname = usePathname();
-  const { lang, setLang, theme, toggleTheme, t, openTakeOver, openWalkthrough } =
-    useAppContext();
+  const {
+    lang,
+    setLang,
+    theme,
+    toggleTheme,
+    t,
+    openTakeOver,
+    openWalkthrough,
+    user,
+    neonHealth,
+    logout,
+  } = useAppContext();
 
   const navItems = [
     { href: "/", label: t.navOverview },
-    { href: "/desk", label: t.navDesk },
     { href: "/screener", label: t.navScreener },
+    { href: "/exchanges", label: t.navExchanges },
+    { href: "/desk", label: t.navDesk },
     { href: "/strategies", label: t.navStrategies },
     { href: "/ledger", label: t.navLedger },
     { href: "/architecture", label: t.navArchitecture },
@@ -71,6 +82,50 @@ export function TopNav() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="inline-flex items-center gap-1 rounded border px-2 py-1 font-mono text-[10px] font-semibold"
+            style={{
+              borderColor: "var(--border-hairline)",
+              backgroundColor: neonHealth.neonConnected
+                ? "var(--data-cleared-bg)"
+                : "var(--data-challenged-bg)",
+              color: neonHealth.neonConnected
+                ? "var(--data-cleared)"
+                : "var(--data-challenged)",
+            }}
+            title={
+              neonHealth.neonConnected
+                ? `Neon Postgres ${neonHealth.dbName} (${neonHealth.latencyMs ?? "-"} ms)`
+                : "Neon database connecting"
+            }
+          >
+            <Database className="h-3 w-3" aria-hidden="true" />
+            <span>{neonHealth.neonConnected ? "NEON LIVE" : "NEON"}</span>
+          </span>
+
+          {user && (
+            <div
+              className="inline-flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[11px]"
+              style={{
+                borderColor: "var(--border-hairline)",
+                backgroundColor: "var(--bg-surface)",
+                color: "var(--ink-primary)",
+              }}
+            >
+              <span className="font-semibold">{user.username}</span>
+              <button
+                type="button"
+                onClick={logout}
+                aria-label="Sign out"
+                title="Sign out"
+                className="rounded p-0.5 hover:opacity-75"
+                style={{ color: "var(--data-rejected)" }}
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={openWalkthrough}

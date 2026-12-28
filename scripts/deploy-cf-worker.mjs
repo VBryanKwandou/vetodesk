@@ -54,6 +54,8 @@ async function main() {
   const apiToken = process.env.CLOUDFLARE_API_TOKEN || cfEnv.CLOUDFLARE_API_TOKEN;
   const solRpcFastKey = process.env.RPCFAST_SOLANA_API_KEY || localEnv.RPCFAST_SOLANA_API_KEY || "";
   const ethRpcFastKey = process.env.RPCFAST_ETH_API_KEY || localEnv.RPCFAST_ETH_API_KEY || "";
+  const neonDbUrl = process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || localEnv.NEON_DATABASE_URL || localEnv.DATABASE_URL || "";
+  const exchangeVaultKey = process.env.EXCHANGE_VAULT_KEY || localEnv.EXCHANGE_VAULT_KEY || "";
 
   if (!accountId || !apiToken) {
     throw new Error("Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN");
@@ -127,6 +129,8 @@ async function main() {
   for (const [secretName, secretVal] of [
     ["RPCFAST_SOLANA_API_KEY", solRpcFastKey],
     ["RPCFAST_ETH_API_KEY", ethRpcFastKey],
+    ["NEON_DATABASE_URL", neonDbUrl],
+    ["EXCHANGE_VAULT_KEY", exchangeVaultKey],
   ]) {
     if (!secretVal) continue;
     await cfApi(`${baseUrl}/workers/scripts/${WORKER_NAME}/secrets`, {

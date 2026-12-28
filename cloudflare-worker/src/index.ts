@@ -5,6 +5,20 @@ import {
   computeTicketIntegrityHash,
   verifyTicketIntegrityHash,
 } from "../../src/lib/desk/guards";
+import { EXCHANGE_BY_ID } from "../../src/lib/exchanges/catalog";
+import {
+  encryptVaultJson,
+  looksLikePrivateKeyOrMnemonic,
+  maskApiKey,
+  randomHex,
+  sha256Hex,
+  verifyPasswordPbkdf2,
+} from "../../src/lib/security/crypto";
+import {
+  probeAllExchangesPublicConnectivity,
+  verifyExchangeCredentialsLive,
+} from "./exchange-connectors";
+import { getSql, recordNeonAuditEvent, requireAuthSession } from "./neon-db";
 import { fetchLiveMarketSnapshots } from "../../src/lib/desk/market-feed";
 import type {
   AuditRecord,
@@ -47,6 +61,8 @@ interface KVNamespaceBinding {
 
 export interface Env {
   DESK_KV: KVNamespaceBinding;
+  NEON_DATABASE_URL?: string;
+  EXCHANGE_VAULT_KEY?: string;
   RPCFAST_SOLANA_API_KEY?: string;
   RPCFAST_ETH_API_KEY?: string;
   HELIUS_API_KEY?: string;
@@ -105,8 +121,8 @@ function jsonResponse(
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
       "X-Execution-Runtime": "cloudflare-workers",
       "X-CF-Colo": cfColo,
       "X-Vercel-CPU-Seconds": "0",
@@ -933,8 +949,8 @@ const worker = {
         status: 204,
         headers: {
           "Access-Control-Allow-Origin": "*",
-          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type",
+          "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization",
           "Access-Control-Max-Age": "86400",
         },
       });
@@ -970,6 +986,8 @@ const worker = {
             cfScreenerCallsPerTick: 0,
             cfKvWritesPerScreenerTick: 0,
             edgeCacheMaxAgeSec: 120,
+            neonPostgresConnected: Boolean(env.NEON_DATABASE_URL),
+            exchangeVaultConfigured: Boolean(env.EXCHANGE_VAULT_KEY),
             screeningTransport: "browser-direct-cors + vercel-static-cdn",
             staticDataPath: "/data/{bot-10y-data,aperture-500-data,venue-trial-data}.json",
             timestamp: new Date().toISOString(),
@@ -978,6 +996,602 @@ const worker = {
           cfColo,
           "public, max-age=60, s-maxage=300"
         );
+      }
+
+      // === NEON POSTGRES HEALTH ===
+      if (path === "/api/db/health" && request.method === "GET") {
+        if (!env.NEON_DATABASE_URL) {
+          return jsonResponse(
+            {
+              neonConnected: false,
+              error: "NEON_DATABASE_URL not configured",
+              executionRuntime: "cloudflare-workers",
+              cfColo,
+              vercelCpuSeconds: 0,
+            },
+            503,
+            cfColo
+          );
+        }
+        const t0 = Date.now();
+        const sql = getSql(env);
+        const [infoRows, uCnt, bCnt, botCnt, aCnt] = (await Promise.all([
+          sql`SELECT current_database() AS db_name, NOW() AS server_time`,
+          sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_users`,
+          sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_exchange_bindings`,
+          sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_bot_deployments`,
+          sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_audit_events`,
+        ])) as [
+          Array<{ db_name: string; server_time: string }>,
+          Array<{ cnt: number }>,
+          Array<{ cnt: number }>,
+          Array<{ cnt: number }>,
+          Array<{ cnt: number }>,
+        ];
+        return jsonResponse(
+          {
+            neonConnected: true,
+            dbName: infoRows[0]?.db_name || "neondb",
+            serverTime: infoRows[0]?.server_time ? String(infoRows[0].server_time) : new Date().toISOString(),
+            latencyMs: Date.now() - t0,
+            tables: {
+              users: uCnt[0]?.cnt ?? 0,
+              exchangeBindings: bCnt[0]?.cnt ?? 0,
+              botDeployments: botCnt[0]?.cnt ?? 0,
+              auditEvents: aCnt[0]?.cnt ?? 0,
+            },
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo,
+          "public, max-age=30, s-maxage=60"
+        );
+      }
+
+      // === AUTH (NEON POSTGRES + PBKDF2-HMAC-SHA256 + SHA-256 SESSION HASH) ===
+      if (path === "/api/auth/login" && request.method === "POST") {
+        const body = (await request.json().catch(() => ({}))) as {
+          username?: unknown;
+          password?: unknown;
+        };
+        const username = typeof body.username === "string" ? body.username.trim() : "";
+        const password = typeof body.password === "string" ? body.password : "";
+        if (!username || !password || username.length > 128 || password.length > 128) {
+          return jsonResponse({ error: "Username and password are required." }, 400, cfColo);
+        }
+        const sql = getSql(env);
+        const users = (await sql`
+          SELECT id, username, display_name, role, password_salt, password_hash, last_login_at
+          FROM vetodesk_users
+          WHERE LOWER(username) = LOWER(${username})
+          LIMIT 1
+        `) as Array<{
+          id: string;
+          username: string;
+          display_name: string;
+          role: string;
+          password_salt: string;
+          password_hash: string;
+          last_login_at: string | null;
+        }>;
+        const row = users[0];
+        const ok = row
+          ? await verifyPasswordPbkdf2(password, row.password_salt, row.password_hash)
+          : false;
+        if (!row || !ok) {
+          await recordNeonAuditEvent(env, {
+            userId: row?.id ?? null,
+            eventType: "LOGIN_FAIL",
+            actor: username,
+            detail: `Failed operator sign-in attempt for ${username}.`,
+          });
+          return jsonResponse({ error: "Invalid username or password." }, 401, cfColo);
+        }
+
+        const rawToken = randomHex(32);
+        const tokenHash = await sha256Hex(rawToken);
+        const sessionId = `ses_${randomHex(8)}`;
+        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+        const ua = (request.headers.get("User-Agent") || "").slice(0, 200);
+
+        await Promise.all([
+          sql`
+            INSERT INTO vetodesk_sessions (id, user_id, token_hash, expires_at, user_agent)
+            VALUES (${sessionId}, ${row.id}, ${tokenHash}, ${expiresAt}, ${ua})
+          `,
+          sql`UPDATE vetodesk_users SET last_login_at = NOW() WHERE id = ${row.id}`,
+        ]);
+        await recordNeonAuditEvent(env, {
+          userId: row.id,
+          eventType: "LOGIN_OK",
+          actor: row.username,
+          detail: `Operator ${row.username} signed in via Neon-backed session (colo ${cfColo}).`,
+        });
+
+        return jsonResponse(
+          {
+            token: rawToken,
+            expiresAt,
+            neonDatabase: "vetodesk-db",
+            user: {
+              id: row.id,
+              username: row.username,
+              displayName: row.display_name,
+              role: row.role,
+              lastLoginAt: new Date().toISOString(),
+            },
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo
+        );
+      }
+
+      if (path === "/api/auth/me" && request.method === "GET") {
+        const session = await requireAuthSession(request, env);
+        if (!session) {
+          return jsonResponse({ authenticated: false, error: "Unauthorized" }, 401, cfColo);
+        }
+        const sql = getSql(env);
+        const [bCnt, botCnt] = (await Promise.all([
+          sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_exchange_bindings WHERE user_id = ${session.user.id}`,
+          sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_bot_deployments WHERE user_id = ${session.user.id}`,
+        ])) as [Array<{ cnt: number }>, Array<{ cnt: number }>];
+        return jsonResponse(
+          {
+            authenticated: true,
+            user: session.user,
+            neonConnected: true,
+            bindingCount: bCnt[0]?.cnt ?? 0,
+            botCount: botCnt[0]?.cnt ?? 0,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo
+        );
+      }
+
+      if (path === "/api/auth/logout" && request.method === "POST") {
+        const session = await requireAuthSession(request, env);
+        if (session) {
+          const sql = getSql(env);
+          await sql`
+            UPDATE vetodesk_sessions
+            SET revoked_at = NOW()
+            WHERE token_hash = ${session.tokenHash}
+          `;
+          await recordNeonAuditEvent(env, {
+            userId: session.user.id,
+            eventType: "LOGOUT",
+            actor: session.user.username,
+            detail: `Operator ${session.user.username} revoked session.`,
+          });
+        }
+        return jsonResponse({ ok: true, executionRuntime: "cloudflare-workers", cfColo }, 200, cfColo);
+      }
+
+      // === APOLLOBOT-GRADE 26-EXCHANGE CONNECTIVITY & ENCRYPTED BINDINGS ===
+      if (path === "/api/exchanges/connectivity" && request.method === "GET") {
+        const report = await probeAllExchangesPublicConnectivity();
+        return jsonResponse(
+          {
+            ...report,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo,
+          "public, max-age=30, s-maxage=120"
+        );
+      }
+
+      if (path === "/api/exchanges/test" && request.method === "POST") {
+        const session = await requireAuthSession(request, env);
+        if (!session) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
+        const body = (await request.json().catch(() => ({}))) as {
+          exchangeId?: string;
+          authMode?: "PUBLIC_LIVE_FEED" | "AUTHENTICATED_API_KEY";
+          apiKey?: string;
+          apiSecret?: string;
+          passphrase?: string;
+        };
+        const exchangeId = String(body.exchangeId || "").trim().toLowerCase();
+        const authMode =
+          body.authMode === "AUTHENTICATED_API_KEY" ? "AUTHENTICATED_API_KEY" : "PUBLIC_LIVE_FEED";
+        const result = await verifyExchangeCredentialsLive(
+          exchangeId,
+          {
+            apiKey: body.apiKey,
+            apiSecret: body.apiSecret,
+            passphrase: body.passphrase,
+          },
+          authMode
+        );
+        return jsonResponse(
+          { ...result, exchangeId, authMode, executionRuntime: "cloudflare-workers", cfColo },
+          200,
+          cfColo
+        );
+      }
+
+      if (path === "/api/exchanges/bindings" && request.method === "GET") {
+        const session = await requireAuthSession(request, env);
+        if (!session) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
+        const sql = getSql(env);
+        const rows = (await sql`
+          SELECT
+            id, exchange_id, exchange_name, category, label, auth_mode,
+            api_key_masked, permissions_json, status, last_balance_usd,
+            last_verified_at, last_message, created_at
+          FROM vetodesk_exchange_bindings
+          WHERE user_id = ${session.user.id}
+          ORDER BY created_at DESC
+        `) as Array<Record<string, unknown>>;
+        return jsonResponse(
+          {
+            bindings: rows.map((r) => ({
+              id: r.id,
+              exchangeId: r.exchange_id,
+              exchangeName: r.exchange_name,
+              category: r.category,
+              label: r.label,
+              authMode: r.auth_mode,
+              apiKeyMasked: r.api_key_masked,
+              permissions: r.permissions_json ?? {},
+              status: r.status,
+              lastBalanceUsd: r.last_balance_usd ?? null,
+              lastVerifiedAt: r.last_verified_at ? String(r.last_verified_at) : null,
+              lastMessage: r.last_message ?? null,
+              createdAt: String(r.created_at),
+            })),
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+          },
+          200,
+          cfColo
+        );
+      }
+
+      if (path === "/api/exchanges/bindings" && request.method === "POST") {
+        const session = await requireAuthSession(request, env);
+        if (!session) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
+        const vaultKey = (env.EXCHANGE_VAULT_KEY || "").trim();
+        if (!vaultKey) {
+          return jsonResponse({ error: "EXCHANGE_VAULT_KEY not configured on Worker." }, 500, cfColo);
+        }
+        const body = (await request.json().catch(() => ({}))) as {
+          exchangeId?: string;
+          label?: string;
+          authMode?: "PUBLIC_LIVE_FEED" | "AUTHENTICATED_API_KEY";
+          apiKey?: string;
+          apiSecret?: string;
+          passphrase?: string;
+          permissions?: { read?: boolean; spot?: boolean; futures?: boolean; withdrawDisabled?: boolean };
+        };
+        const exchangeId = String(body.exchangeId || "").trim().toLowerCase();
+        const spec = EXCHANGE_BY_ID.get(exchangeId);
+        if (!spec) return jsonResponse({ error: `Unknown exchangeId: ${exchangeId}` }, 400, cfColo);
+
+        const authMode =
+          body.authMode === "AUTHENTICATED_API_KEY" ? "AUTHENTICATED_API_KEY" : "PUBLIC_LIVE_FEED";
+        const apiKey = (body.apiKey || "").trim();
+        const apiSecret = (body.apiSecret || "").trim();
+        const passphrase = (body.passphrase || "").trim();
+
+        if (
+          looksLikePrivateKeyOrMnemonic(apiKey) ||
+          looksLikePrivateKeyOrMnemonic(apiSecret) ||
+          looksLikePrivateKeyOrMnemonic(passphrase)
+        ) {
+          return jsonResponse(
+            { error: "Private keys and seed phrases are strictly forbidden. Use API keys or public wallet addresses only." },
+            400,
+            cfColo
+          );
+        }
+
+        if (body.permissions?.withdrawDisabled === false) {
+          return jsonResponse(
+            { error: "Withdrawal permission must remain DISABLED before binding any exchange API." },
+            400,
+            cfColo
+          );
+        }
+
+        const verify = await verifyExchangeCredentialsLive(
+          exchangeId,
+          { apiKey, apiSecret, passphrase },
+          authMode
+        );
+        if (authMode === "AUTHENTICATED_API_KEY" && !verify.verified) {
+          return jsonResponse(
+            {
+              error: verify.message,
+              exchangeCode: verify.exchangeCode,
+              status: verify.status,
+              verified: false,
+            },
+            400,
+            cfColo
+          );
+        }
+
+        const encrypted = await encryptVaultJson(
+          {
+            exchangeId,
+            authMode,
+            apiKey,
+            apiSecret,
+            passphrase,
+            savedAt: new Date().toISOString(),
+          },
+          vaultKey
+        );
+        const id = `bnd_${randomHex(6)}`;
+        const label = (body.label || `${spec.name} ${authMode === "PUBLIC_LIVE_FEED" ? "Market Sync" : "API"}`).trim().slice(0, 80);
+        const masked = authMode === "PUBLIC_LIVE_FEED" ? "PUBLIC_FEED" : maskApiKey(apiKey);
+        const perms = {
+          read: body.permissions?.read !== false,
+          spot: Boolean(body.permissions?.spot ?? spec.supportsSpot),
+          futures: Boolean(body.permissions?.futures ?? false),
+          withdrawDisabled: true,
+        };
+        const status = verify.verified ? verify.status : "PUBLIC_CONNECTED";
+
+        const sql = getSql(env);
+        await sql`
+          INSERT INTO vetodesk_exchange_bindings (
+            id, user_id, exchange_id, exchange_name, category, label, auth_mode,
+            api_key_masked, encrypted_payload_b64, encryption_iv_b64,
+            permissions_json, status, last_balance_usd, last_verified_at, last_message
+          )
+          VALUES (
+            ${id}, ${session.user.id}, ${spec.id}, ${spec.name}, ${spec.category},
+            ${label}, ${authMode}, ${masked}, ${encrypted.ciphertextB64}, ${encrypted.ivB64},
+            ${JSON.stringify(perms)}::jsonb, ${status}, ${verify.balanceUsd}, NOW(), ${verify.message}
+          )
+        `;
+
+        await recordNeonAuditEvent(env, {
+          userId: session.user.id,
+          eventType: "EXCHANGE_BOUND",
+          actor: session.user.username,
+          detail: `Bound ${spec.name} (${authMode}, status=${status}, key=${masked}).`,
+          metadata: { bindingId: id, exchangeId: spec.id, authMode, status },
+        });
+
+        return jsonResponse(
+          {
+            binding: {
+              id,
+              exchangeId: spec.id,
+              exchangeName: spec.name,
+              category: spec.category,
+              label,
+              authMode,
+              apiKeyMasked: masked,
+              permissions: perms,
+              status,
+              lastBalanceUsd: verify.balanceUsd,
+              lastVerifiedAt: new Date().toISOString(),
+              lastMessage: verify.message,
+              createdAt: new Date().toISOString(),
+            },
+            verify,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+          },
+          201,
+          cfColo
+        );
+      }
+
+      const bindingDelMatch = path.match(/^\/api\/exchanges\/bindings\/([^/]+)$/);
+      if (bindingDelMatch && request.method === "DELETE") {
+        const session = await requireAuthSession(request, env);
+        if (!session) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
+        const bindingId = decodeURIComponent(bindingDelMatch[1]);
+        const sql = getSql(env);
+        const deleted = (await sql`
+          DELETE FROM vetodesk_exchange_bindings
+          WHERE id = ${bindingId} AND user_id = ${session.user.id}
+          RETURNING id, exchange_name
+        `) as Array<{ id: string; exchange_name: string }>;
+        if (deleted.length === 0) {
+          return jsonResponse({ error: "Binding not found." }, 404, cfColo);
+        }
+        await recordNeonAuditEvent(env, {
+          userId: session.user.id,
+          eventType: "EXCHANGE_DELETED",
+          actor: session.user.username,
+          detail: `Removed exchange binding ${deleted[0].exchange_name} (${bindingId}).`,
+        });
+        return jsonResponse({ deleted: true, id: bindingId }, 200, cfColo);
+      }
+
+      // === NEON-BACKED BOT DEPLOYMENT CONFIGS ===
+      if (path === "/api/bots/configs" && request.method === "GET") {
+        const session = await requireAuthSession(request, env);
+        if (!session) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
+        const sql = getSql(env);
+        const rows = (await sql`
+          SELECT
+            b.id, b.binding_id, b.strategy_id, b.strategy_name, b.method,
+            b.pair, b.timeframe, b.capital_usd, b.max_drawdown_cap_pct,
+            b.status, b.backtest_return_pct, b.backtest_sharpe, b.last_signal,
+            b.created_at, b.updated_at,
+            e.exchange_name, e.exchange_id, e.auth_mode
+          FROM vetodesk_bot_deployments b
+          LEFT JOIN vetodesk_exchange_bindings e ON e.id = b.binding_id
+          WHERE b.user_id = ${session.user.id}
+          ORDER BY b.created_at DESC
+        `) as Array<Record<string, unknown>>;
+        return jsonResponse(
+          {
+            bots: rows.map((r) => ({
+              id: r.id,
+              bindingId: r.binding_id ?? null,
+              exchangeId: r.exchange_id ?? null,
+              exchangeName: r.exchange_name ?? "Paper Engine (Unbound)",
+              exchangeAuthMode: r.auth_mode ?? "PAPER_ENGINE",
+              strategyId: r.strategy_id,
+              strategyName: r.strategy_name,
+              method: r.method,
+              pair: r.pair,
+              timeframe: r.timeframe,
+              capitalUsd: Number(r.capital_usd),
+              maxDrawdownCapPct: Number(r.max_drawdown_cap_pct),
+              status: r.status,
+              backtestReturnPct: r.backtest_return_pct !== null ? Number(r.backtest_return_pct) : null,
+              backtestSharpe: r.backtest_sharpe !== null ? Number(r.backtest_sharpe) : null,
+              lastSignal: r.last_signal ?? "NEUTRAL",
+              createdAt: String(r.created_at),
+              updatedAt: String(r.updated_at),
+            })),
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+          },
+          200,
+          cfColo
+        );
+      }
+
+      if (path === "/api/bots/configs" && request.method === "POST") {
+        const session = await requireAuthSession(request, env);
+        if (!session) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
+        const body = (await request.json().catch(() => ({}))) as {
+          bindingId?: string | null;
+          strategyId?: string;
+          strategyName?: string;
+          method?: string;
+          pair?: string;
+          timeframe?: string;
+          capitalUsd?: number;
+          maxDrawdownCapPct?: number;
+          backtestReturnPct?: number | null;
+          backtestSharpe?: number | null;
+        };
+        const strategyId = String(body.strategyId || "").trim().slice(0, 80);
+        const strategyName = String(body.strategyName || strategyId).trim().slice(0, 140);
+        const method = String(body.method || "SPOT_GRID").trim().slice(0, 40);
+        const pair = String(body.pair || "SOL/USDT").trim().slice(0, 32);
+        const timeframe = String(body.timeframe || "15m").trim().slice(0, 12);
+        const capitalUsd = Number(body.capitalUsd);
+        const maxDdCap = Number(body.maxDrawdownCapPct ?? 12);
+        if (!strategyId || !Number.isFinite(capitalUsd) || capitalUsd <= 0) {
+          return jsonResponse({ error: "Valid strategyId and positive capitalUsd are required." }, 400, cfColo);
+        }
+        const safeMaxDd = Number.isFinite(maxDdCap) && maxDdCap > 0 && maxDdCap <= 50 ? maxDdCap : 12;
+        const bindingId = body.bindingId ? String(body.bindingId).trim() : null;
+        const sql = getSql(env);
+
+        if (bindingId) {
+          const own = (await sql`
+            SELECT id FROM vetodesk_exchange_bindings WHERE id = ${bindingId} AND user_id = ${session.user.id} LIMIT 1
+          `) as Array<{ id: string }>;
+          if (own.length === 0) {
+            return jsonResponse({ error: "Selected exchange binding not found." }, 400, cfColo);
+          }
+        }
+
+        const id = `bot_${randomHex(6)}`;
+        const retVal = Number.isFinite(Number(body.backtestReturnPct)) ? Number(body.backtestReturnPct) : null;
+        const shVal = Number.isFinite(Number(body.backtestSharpe)) ? Number(body.backtestSharpe) : null;
+        await sql`
+          INSERT INTO vetodesk_bot_deployments (
+            id, user_id, binding_id, strategy_id, strategy_name, method, pair,
+            timeframe, capital_usd, max_drawdown_cap_pct, status, backtest_return_pct,
+            backtest_sharpe, last_signal
+          )
+          VALUES (
+            ${id}, ${session.user.id}, ${bindingId}, ${strategyId}, ${strategyName},
+            ${method}, ${pair}, ${timeframe}, ${capitalUsd}, ${safeMaxDd},
+            'ACTIVE', ${retVal}, ${shVal}, 'ARMED'
+          )
+        `;
+        await recordNeonAuditEvent(env, {
+          userId: session.user.id,
+          eventType: "BOT_DEPLOYED",
+          actor: session.user.username,
+          detail: `Deployed bot ${strategyName} (${method} ${pair}) with $${capitalUsd} capital.`,
+          metadata: { botId: id, bindingId, method, pair, capitalUsd },
+        });
+        return jsonResponse(
+          {
+            bot: {
+              id,
+              bindingId,
+              strategyId,
+              strategyName,
+              method,
+              pair,
+              timeframe,
+              capitalUsd,
+              maxDrawdownCapPct: safeMaxDd,
+              status: "ACTIVE",
+              backtestReturnPct: retVal,
+              backtestSharpe: shVal,
+              lastSignal: "ARMED",
+              createdAt: new Date().toISOString(),
+            },
+          },
+          201,
+          cfColo
+        );
+      }
+
+      const botItemMatch = path.match(/^\/api\/bots\/configs\/([^/]+)$/);
+      if (botItemMatch && request.method === "PATCH") {
+        const session = await requireAuthSession(request, env);
+        if (!session) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
+        const botId = decodeURIComponent(botItemMatch[1]);
+        const body = (await request.json().catch(() => ({}))) as { status?: string };
+        const nextStatus = body.status === "ACTIVE" || body.status === "PAUSED" || body.status === "STOPPED" ? body.status : null;
+        if (!nextStatus) {
+          return jsonResponse({ error: "status must be ACTIVE, PAUSED, or STOPPED." }, 400, cfColo);
+        }
+        const sql = getSql(env);
+        const updated = (await sql`
+          UPDATE vetodesk_bot_deployments
+          SET status = ${nextStatus}, updated_at = NOW()
+          WHERE id = ${botId} AND user_id = ${session.user.id}
+          RETURNING id, status, strategy_name
+        `) as Array<{ id: string; status: string; strategy_name: string }>;
+        if (updated.length === 0) return jsonResponse({ error: "Bot deployment not found." }, 404, cfColo);
+        await recordNeonAuditEvent(env, {
+          userId: session.user.id,
+          eventType: "BOT_STATUS_CHANGED",
+          actor: session.user.username,
+          detail: `Bot ${updated[0].strategy_name} set to ${nextStatus}.`,
+        });
+        return jsonResponse({ bot: updated[0] }, 200, cfColo);
+      }
+
+      if (botItemMatch && request.method === "DELETE") {
+        const session = await requireAuthSession(request, env);
+        if (!session) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
+        const botId = decodeURIComponent(botItemMatch[1]);
+        const sql = getSql(env);
+        const deleted = (await sql`
+          DELETE FROM vetodesk_bot_deployments
+          WHERE id = ${botId} AND user_id = ${session.user.id}
+          RETURNING id, strategy_name
+        `) as Array<{ id: string; strategy_name: string }>;
+        if (deleted.length === 0) return jsonResponse({ error: "Bot deployment not found." }, 404, cfColo);
+        await recordNeonAuditEvent(env, {
+          userId: session.user.id,
+          eventType: "BOT_DELETED",
+          actor: session.user.username,
+          detail: `Deleted bot deployment ${deleted[0].strategy_name} (${botId}).`,
+        });
+        return jsonResponse({ deleted: true, id: botId }, 200, cfColo);
       }
 
       if (path === "/api/rpc/health" && request.method === "GET") {

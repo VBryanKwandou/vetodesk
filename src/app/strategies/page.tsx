@@ -31,6 +31,7 @@ import type { StrategyAsset } from "@/lib/strategy/ohlcv";
 import { Aperture500Section } from "@/components/Aperture500Section";
 import { VenueTrialSection } from "@/components/VenueTrialSection";
 import { Bot10YSection } from "@/components/Bot10YSection";
+import { OperatorLoginGate } from "@/components/OperatorLoginGate";
 
 function EquityChart({
   points,
@@ -133,7 +134,7 @@ function EquityChart({
   );
 }
 
-export default function StrategiesPage() {
+function StrategiesPageInner() {
   const [asset, setAsset] = useState<StrategyAsset>("SOL-USD");
   const [capitalSol, setCapitalSol] = useState<number>(1000);
   const [rpcReport, setRpcReport] = useState<MultiRpcHealthReport | null>(null);
@@ -763,5 +764,14 @@ export default function StrategiesPage() {
         error={apertureError}
       />
     </div>
+  );
+}
+
+
+export default function StrategiesPage() {
+  return (
+    <OperatorLoginGate>
+      <StrategiesPageInner />
+    </OperatorLoginGate>
   );
 }
