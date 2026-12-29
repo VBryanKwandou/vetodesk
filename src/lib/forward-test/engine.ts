@@ -1,5 +1,6 @@
 import {
   buildMacroNewsCalendar,
+  clamp,
   classifyMacroNewsWindow,
   computeDynamicSlippageBps,
   detectLiquiditySweep,
@@ -11,11 +12,15 @@ import type {
   ForwardCandidateId,
   ForwardCandidateRuntime,
   ForwardCandidateSpec,
+  ForwardComputeBudget,
+  ForwardFetchMode,
   ForwardMacroNewsStatus,
   ForwardMarketBundle,
-  ForwardPositionState,
+  ForwardMarketQuote,
   ForwardTestSessionState,
   ForwardTradeRecord,
+  ForwardTriggerSource,
+  OnlineAssetIndicators,
   VetoedGroupSpec,
 } from "./types";
 
@@ -26,6 +31,17 @@ const METEORA_LP_SIZE_USD = 5_000;
 const ARB_CLIP_SIZE_USD = 2_500;
 const MAX_HISTORY_POINTS = 60;
 const MAX_RECENT_TRADES = 60;
+
+// Cloudflare Free Tier <= 1.00% daily budget constants
+const CF_CRON_SCHEDULE = "*/2 * * * *" as const;
+const CF_PLANNED_CRON_CALLS_24H = 720; // 0.72% of 100k req/day
+const CF_DAILY_QUOTA_LIMIT = 100_000;
+const CF_SCHEDULED_THROTTLE_AT = 950; // 0.95% hard self-guard for scheduled ticks
+const DEEP_SYNC_INTERVAL_MS = 55 * 60_000; // 1 deep candle sync per ~55m (96.7% ticks stay FAST_O1)
+const OUTLIER_DEVIATION_PCT = 0.035; // reject single-venue ticks deviating > 3.5% from multi-venue median
+
+// Hoisted once at module load -> < 0.05 ms per macro check
+const CACHED_MACRO_CALENDAR = buildMacroNewsCalendar(2025, 2027);
 
 export const PROMOTED_TIER1_CANDIDATES: readonly ForwardCandidateSpec[] = [
   {
@@ -40,7 +56,7 @@ export const PROMOTED_TIER1_CANDIDATES: readonly ForwardCandidateSpec[] = [
     backtestMaxDdPct: 5.38,
     backtestSharpe: 1.46,
     description:
-      "Composite BTC/ETH/SOL momentum and volatility-parity sleeve. Holds conservative 1x BTC spot only when composite trend is positive and crash/news shields are clear.",
+      "Composite BTC/ETH/SOL momentum with online 2D Kalman velocity, Inverse-GARCH sizing, and trailing chandelier stops.",
   },
   {
     id: "FT-02",
@@ -54,7 +70,7 @@ export const PROMOTED_TIER1_CANDIDATES: readonly ForwardCandidateSpec[] = [
     backtestMaxDdPct: 3.21,
     backtestSharpe: 0.8,
     description:
-      "Ornstein-Uhlenbeck peg arbitrage specialist monitoring live Kraken USDC/USD. Enters only at <= $0.9975 depeg discount and exits >= $0.9996.",
+      "2-Tier Ornstein-Uhlenbeck peg ladder monitoring Kraken USDC/USD. Tier 1 at <= $0.9975 ($2k), Tier 2 scale-in at <= $0.9935 (+$2k).",
   },
   {
     id: "FT-03",
@@ -68,7 +84,7 @@ export const PROMOTED_TIER1_CANDIDATES: readonly ForwardCandidateSpec[] = [
     backtestMaxDdPct: 30.86,
     backtestSharpe: 0.81,
     description:
-      "Selects strongest positive-trend major (EMA20 > EMA50) with ATR stops, liquidity-sweep protection, squeeze blocker, and 8x news-shock spread shield.",
+      "Volatility-adjusted momentum rotation (EMA/GARCH) with Kalman velocity confirmation, anti-chase guard, and trailing stops.",
   },
   {
     id: "FT-04",
@@ -82,7 +98,7 @@ export const PROMOTED_TIER1_CANDIDATES: readonly ForwardCandidateSpec[] = [
     backtestMaxDdPct: 14.55,
     backtestSharpe: 0.79,
     description:
-      "Strict 4h momentum sleeve with micin pump-dump kill-switch (exits/blocks on -15% bar drop or >= 200 bps spread). Max 1x clip $2,000.",
+      "Strict 4h momentum sleeve with micin pump-dump kill-switch, Inverse-GARCH sizing, and trailing breakeven protection.",
   },
   {
     id: "FT-05",
@@ -96,7 +112,7 @@ export const PROMOTED_TIER1_CANDIDATES: readonly ForwardCandidateSpec[] = [
     backtestMaxDdPct: 6.8,
     backtestSharpe: 2.12,
     description:
-      "Dual Solana execution sleeve: tracks $5,000 paper Meteora SOL-USDC DLMM fee accrual minus IL and logs cross-venue SOL arbitrage fills when net spread > 0 bps.",
+      "Dual Solana execution sleeve: $5,000 Meteora SOL-USDC DLMM with auto range rebalance (>12% drift) plus outlier-capped SOL arb.",
   },
 ] as const;
 
@@ -145,6 +161,19 @@ function r6(v: number): number {
   return Number.isFinite(v) ? Math.round(v * 1_000_000) / 1_000_000 : 0;
 }
 
+function nowPerfMs(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
+function computeMedian(values: number[]): number {
+  if (values.length === 0) return 0;
+  const s = values.slice().sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
 function computeEma(values: number[], period: number): number {
   if (values.length === 0) return 0;
   const k = 2 / (period + 1);
@@ -173,70 +202,63 @@ function computeAtr(candles: ForwardCandle[], period = 14): number {
   return cnt > 0 ? sum / cnt : 0;
 }
 
-interface CandleDiagnostics {
-  ema20: number;
-  ema50: number;
-  atr14: number;
-  ret1: number;
-  ret3: number;
-  volRatio: number;
-  trendPct: number;
-  sweep: "BULL_SWEEP" | "BEAR_SWEEP" | null;
-  last: ForwardCandle | null;
+function defaultComputeBudget(todayUtc: string): ForwardComputeBudget {
+  return {
+    cronSchedule: CF_CRON_SCHEDULE,
+    plannedCronCallsPer24h: CF_PLANNED_CRON_CALLS_24H,
+    cfDailyQuotaLimit: CF_DAILY_QUOTA_LIMIT,
+    dailyDateUtc: todayUtc,
+    dailyWorkerCalls: 0,
+    dailyScheduledCalls: 0,
+    dailyUrgentCalls: 0,
+    cfComputeUsagePct: 0,
+    kvWritesPerDay: 0,
+    lastTickCpuMs: 0,
+    avgTickCpuMs: 0,
+    maxTickCpuMs: 0,
+    fastPathTicks: 0,
+    deepSyncTicks: 0,
+    lastFetchMode: "DEEP_SYNC",
+    lastTriggerSource: "LOCAL_DAEMON",
+    actionLatencyMode: "2m CF Cron + <10s Browser Watchdog",
+  };
 }
 
-function analyzeCandles(candles: ForwardCandle[] | undefined): CandleDiagnostics {
-  if (!candles || candles.length < 22) {
-    return {
-      ema20: 0,
-      ema50: 0,
-      atr14: 0,
-      ret1: 0,
-      ret3: 0,
-      volRatio: 1,
-      trendPct: 0,
-      sweep: null,
-      last: candles && candles.length > 0 ? candles[candles.length - 1] : null,
-    };
-  }
-  const closes = candles.map((c) => c.c);
-  const ema20 = computeEma(closes, 20);
-  const ema50 = computeEma(closes, Math.min(50, closes.length));
-  const atr14 = computeAtr(candles, 14);
-  const n = candles.length;
-  const last = candles[n - 1];
-  const prev1 = candles[n - 2];
-  const prev3 = candles[Math.max(0, n - 4)];
-  const ret1 = prev1.c > 0 ? (last.c - prev1.c) / prev1.c : 0;
-  const ret3 = prev3.c > 0 ? (last.c - prev3.c) / prev3.c : 0;
+/**
+ * Returns true when online indicator cache is missing or older than ~55 minutes,
+ * triggering a single DEEP_SYNC candle re-anchor (96.7% of daily ticks stay FAST_O1).
+ */
+export function needsDeepCandleSync(
+  session: ForwardTestSessionState,
+  nowMs = Date.now()
+): boolean {
+  if (!session.lastCandleSyncAt) return true;
+  if (!session.onlineIndicators || Object.keys(session.onlineIndicators).length < 4) return true;
+  const lastMs = Date.parse(session.lastCandleSyncAt);
+  if (!Number.isFinite(lastMs)) return true;
+  return nowMs - lastMs >= DEEP_SYNC_INTERVAL_MS;
+}
 
-  let volSum = 0;
-  let volCnt = 0;
-  for (let i = Math.max(0, n - 21); i < n - 1; i++) {
-    if (candles[i].v > 0) {
-      volSum += candles[i].v;
-      volCnt++;
-    }
-  }
-  const avgVol = volCnt > 0 ? volSum / volCnt : 0;
-  const volRatio = avgVol > 0 && last.v > 0 ? last.v / avgVol : 1;
-
-  let low20 = Infinity;
-  let high20 = -Infinity;
-  for (let i = Math.max(0, n - 21); i < n - 1; i++) {
-    if (candles[i].l < low20) low20 = candles[i].l;
-    if (candles[i].h > high20) high20 = candles[i].h;
-  }
-  const sweep = detectLiquiditySweep(last.o, last.h, last.l, last.c, low20, high20, atr14);
-  const trendPct = ema50 > 0 ? ((ema20 - ema50) / ema50) * 100 : 0;
-
-  return { ema20, ema50, atr14, ret1, ret3, volRatio, trendPct, sweep, last };
+/**
+ * Hard self-guard ensuring scheduled CF Cron ticks never breach 1.00% daily compute budget.
+ * Urgent exits / operator clicks bypass throttling automatically.
+ */
+export function shouldThrottleScheduledTick(
+  session: ForwardTestSessionState,
+  nowMs = Date.now()
+): boolean {
+  const b = session.computeBudget;
+  if (!b) return false;
+  const todayUtc = new Date(nowMs).toISOString().slice(0, 10);
+  if (b.dailyDateUtc !== todayUtc) return false;
+  if (b.dailyWorkerCalls < CF_SCHEDULED_THROTTLE_AT) return false;
+  // Above 0.95% daily cap: run only 1 out of every 5 scheduled ticks
+  return (b.dailyScheduledCalls % 5) !== 0;
 }
 
 function buildMacroStatus(nowMs: number): ForwardMacroNewsStatus {
-  const cal = buildMacroNewsCalendar(2025, 2027);
-  const cls = classifyMacroNewsWindow(nowMs, cal);
-  const nextEv = cal.find((e) => e.tsMs > nowMs) ?? null;
+  const cls = classifyMacroNewsWindow(nowMs, CACHED_MACRO_CALENDAR);
+  const nextEv = CACHED_MACRO_CALENDAR.find((e) => e.tsMs > nowMs) ?? null;
   return {
     active: cls.active,
     phase: cls.phase as ForwardMacroNewsStatus["phase"],
@@ -284,12 +306,216 @@ function makeCandidateRuntime(spec: ForwardCandidateSpec, nowIso: string): Forwa
     tradesCount: 0,
     winsCount: 0,
     guardsTriggeredCount: 0,
+    volScalar: 1,
+    kalmanVelocityPct: 0,
+    garchAnnVolPct: 0,
+    trailingStopActive: false,
     lastUpdatedAt: nowIso,
   };
 }
 
+/**
+ * Multi-venue median outlier guard: rejects any single-venue quote deviating > 3.5% from median.
+ */
+function sanitizeQuoteWithMedian(
+  sym: string,
+  primary: ForwardMarketQuote | undefined,
+  bundle: ForwardMarketBundle,
+  nowIso: string
+): { quote: ForwardMarketQuote | undefined; rejected: ForwardTradeRecord | null } {
+  if (!primary) return { quote: undefined, rejected: null };
+  const list = bundle.venueQuotesBySym?.[sym];
+  if (!list || list.length < 2) return { quote: primary, rejected: null };
+  const median = computeMedian(list.map((v) => v.price));
+  if (!(median > 0)) return { quote: primary, rejected: null };
+  const dev = Math.abs(primary.price - median) / median;
+  if (dev <= OUTLIER_DEVIATION_PCT) return { quote: primary, rejected: null };
+  const half = Math.max(0.0002, primary.spreadBps / 20_000);
+  const safeQuote: ForwardMarketQuote = {
+    ...primary,
+    price: r6(median),
+    bid: r6(median * (1 - half)),
+    ask: r6(median * (1 + half)),
+    venue: `${primary.venue}->median`,
+  };
+  const rejected = makeTradeRecord({
+    ts: nowIso,
+    candidateId: "GUARD",
+    symbol: sym,
+    action: "OUTLIER_REJECTED",
+    side: "NONE",
+    price: primary.price,
+    execPrice: safeQuote.price,
+    sizeUsd: 0,
+    spreadBps: primary.spreadBps,
+    slippageBps: 0,
+    feeUsd: 0,
+    pnlUsd: 0,
+    guardAction: "MEDIAN_OUTLIER_FILTER",
+    sixGateTrace: { skeptic: `DEV=${(dev * 100).toFixed(2)}%>3.5%`, logger: "SANITIZED" },
+    reason: `Outlier quote ${sym}@${primary.price} (${primary.venue}) deviated ${(dev * 100).toFixed(2)}% from median ${safeQuote.price}; replaced with median.`,
+  });
+  return { quote: safeQuote, rejected };
+}
+
+/**
+ * O(1) online indicator updater combining 2D Kalman level/velocity, EWMA GARCH(1,1) volatility,
+ * and fractional EMA20/50 updates (re-anchored cleanly on DEEP_SYNC candles).
+ */
+function updateAssetOnlineState(
+  prevState: OnlineAssetIndicators | undefined,
+  livePrice: number,
+  candles1h: ForwardCandle[] | undefined,
+  candles4h: ForwardCandle[] | undefined,
+  elapsedSec: number,
+  nowIso: string,
+  outlierAdded: number
+): OnlineAssetIndicators {
+  const has1h = Boolean(candles1h && candles1h.length >= 25);
+  const has4h = Boolean(candles4h && candles4h.length >= 25);
+
+  if (has4h || has1h) {
+    const c1 = has1h ? candles1h! : [];
+    const c4 = has4h ? candles4h! : [];
+    const closes1 = c1.map((c) => c.c);
+    const closes4 = c4.map((c) => c.c);
+    const src = has4h ? c4 : c1;
+    const closes = src.map((c) => c.c);
+
+    // Seed 2D Kalman level & velocity on candle sequence
+    let kLvl = closes[0] || livePrice;
+    let kVel = 0;
+    let kVar = (kLvl * 0.01) ** 2;
+    for (let i = 1; i < closes.length; i++) {
+      const obs = closes[i];
+      const predLvl = kLvl + kVel;
+      const predVar = kVar + (obs * 0.004) ** 2;
+      const obsVar = (obs * 0.008) ** 2;
+      const gain = predVar / Math.max(1e-12, predVar + obsVar);
+      const innov = obs - predLvl;
+      kLvl = predLvl + gain * innov;
+      kVel = 0.65 * kVel + 0.35 * innov;
+      kVar = (1 - gain) * predVar;
+    }
+
+    // GARCH(1,1) / EWMA hourly or 4h variance -> annualized vol %
+    const barHours = has4h ? 4 : 1;
+    const barsPerYear = (365 * 24) / barHours;
+    let gVar = 0.0004;
+    for (let i = 1; i < closes.length; i++) {
+      const r = closes[i - 1] > 0 ? Math.log(closes[i] / closes[i - 1]) : 0;
+      gVar = 0.94 * gVar + 0.06 * (r * r);
+    }
+    const garchAnnVolPct = clamp(Math.sqrt(gVar * barsPerYear) * 100, 5, 250);
+
+    const n = src.length;
+    const last = src[n - 1];
+    const prev1 = src[Math.max(0, n - 2)];
+    const prev3 = src[Math.max(0, n - 4)];
+    const barRet1 = prev1.c > 0 ? (last.c - prev1.c) / prev1.c : 0;
+    const liveRet1 = prev1.c > 0 ? (livePrice - prev1.c) / prev1.c : 0;
+    const ret1 = Math.abs(barRet1) >= Math.abs(liveRet1) ? barRet1 : liveRet1;
+    const barRet3 = prev3.c > 0 ? (last.c - prev3.c) / prev3.c : 0;
+    const liveRet3 = prev3.c > 0 ? (livePrice - prev3.c) / prev3.c : 0;
+    const ret3 = Math.abs(barRet3) >= Math.abs(liveRet3) ? barRet3 : liveRet3;
+
+    let low20 = Infinity;
+    let high20 = -Infinity;
+    for (let i = Math.max(0, n - 21); i < n - 1; i++) {
+      if (src[i].l < low20) low20 = src[i].l;
+      if (src[i].h > high20) high20 = src[i].h;
+    }
+
+    return {
+      kalmanLevel: r6(kLvl),
+      kalmanVelocity: r6(kVel),
+      kalmanVar: Number(kVar.toExponential(4)),
+      garchVar: Number(gVar.toExponential(4)),
+      garchAnnVolPct: r2(garchAnnVolPct),
+      ema20_1h: r6(has1h ? computeEma(closes1, 20) : prevState?.ema20_1h || livePrice),
+      ema50_1h: r6(has1h ? computeEma(closes1, Math.min(50, closes1.length)) : prevState?.ema50_1h || livePrice),
+      ema20_4h: r6(has4h ? computeEma(closes4, 20) : prevState?.ema20_4h || livePrice),
+      ema50_4h: r6(has4h ? computeEma(closes4, Math.min(50, closes4.length)) : prevState?.ema50_4h || livePrice),
+      atr14_1h: r6(has1h ? computeAtr(c1, 14) : prevState?.atr14_1h || livePrice * 0.015),
+      atr14_4h: r6(has4h ? computeAtr(c4, 14) : prevState?.atr14_4h || livePrice * 0.025),
+      rollingLow20: r6(Number.isFinite(low20) ? low20 : last.l),
+      rollingHigh20: r6(Number.isFinite(high20) ? high20 : last.h),
+      prevPrice: r6(livePrice),
+      ret1: r6(ret1),
+      ret3: r6(ret3),
+      lastCandleSyncAt: nowIso,
+      outlierRejectedCount: (prevState?.outlierRejectedCount ?? 0) + outlierAdded,
+    };
+  }
+
+  // O(1) FAST PATH: update Kalman, EWMA GARCH, and fractional EMA with zero candles
+  const base = prevState;
+  const prevPx = base && base.prevPrice > 0 ? base.prevPrice : livePrice;
+  const stepRet = prevPx > 0 ? (livePrice - prevPx) / prevPx : 0;
+  const logRet = prevPx > 0 && livePrice > 0 ? Math.log(livePrice / prevPx) : 0;
+  const dt = clamp(elapsedSec, 1, 3600);
+
+  const predLvl = (base?.kalmanLevel ?? livePrice) + (base?.kalmanVelocity ?? 0) * (dt / 14_400);
+  const predVar = (base?.kalmanVar ?? (livePrice * 0.01) ** 2) + (livePrice * 0.002) ** 2;
+  const obsVar = (livePrice * 0.008) ** 2;
+  const gain = predVar / Math.max(1e-12, predVar + obsVar);
+  const innov = livePrice - predLvl;
+  const kalmanLevel = predLvl + gain * innov;
+  const kalmanVelocity = 0.72 * (base?.kalmanVelocity ?? 0) + 0.28 * innov;
+  const kalmanVar = (1 - gain) * predVar;
+
+  // Annualize per-tick EWMA variance conservatively (blending with prior variance)
+  const scaledSq = dt > 0 ? (logRet * logRet) * (14_400 / dt) : 0;
+  const prevGVar = base?.garchVar ?? 0.0004;
+  const garchVar = 0.96 * prevGVar + 0.04 * clamp(scaledSq, 0, 0.04);
+  const garchAnnVolPct = clamp(Math.sqrt(garchVar * ((365 * 24) / 4)) * 100, 5, 250);
+
+  // Fractional EMA smoothing
+  const a20_1h = clamp((2 / 21) * (dt / 3600), 0.0005, 0.2);
+  const a50_1h = clamp((2 / 51) * (dt / 3600), 0.0002, 0.12);
+  const a20_4h = clamp((2 / 21) * (dt / 14_400), 0.0002, 0.12);
+  const a50_4h = clamp((2 / 51) * (dt / 14_400), 0.0001, 0.08);
+
+  const ema20_1h = (base?.ema20_1h ?? livePrice) * (1 - a20_1h) + livePrice * a20_1h;
+  const ema50_1h = (base?.ema50_1h ?? livePrice) * (1 - a50_1h) + livePrice * a50_1h;
+  const ema20_4h = (base?.ema20_4h ?? livePrice) * (1 - a20_4h) + livePrice * a20_4h;
+  const ema50_4h = (base?.ema50_4h ?? livePrice) * (1 - a50_4h) + livePrice * a50_4h;
+
+  const emaRet3 = 0.65 * (base?.ret3 ?? 0) + 0.35 * stepRet;
+
+  return {
+    kalmanLevel: r6(kalmanLevel),
+    kalmanVelocity: r6(kalmanVelocity),
+    kalmanVar: Number(kalmanVar.toExponential(4)),
+    garchVar: Number(garchVar.toExponential(4)),
+    garchAnnVolPct: r2(garchAnnVolPct),
+    ema20_1h: r6(ema20_1h),
+    ema50_1h: r6(ema50_1h),
+    ema20_4h: r6(ema20_4h),
+    ema50_4h: r6(ema50_4h),
+    atr14_1h: r6(base?.atr14_1h ?? livePrice * 0.015),
+    atr14_4h: r6(base?.atr14_4h ?? livePrice * 0.025),
+    rollingLow20: r6(Math.min(base?.rollingLow20 ?? livePrice, livePrice)),
+    rollingHigh20: r6(Math.max(base?.rollingHigh20 ?? livePrice, livePrice)),
+    prevPrice: r6(livePrice),
+    ret1: r6(stepRet),
+    ret3: r6(emaRet3),
+    lastCandleSyncAt: base?.lastCandleSyncAt ?? null,
+    outlierRejectedCount: (base?.outlierRejectedCount ?? 0) + outlierAdded,
+  };
+}
+
+function trendPct(emaFast: number, emaSlow: number): number {
+  return emaSlow > 0 ? ((emaFast - emaSlow) / emaSlow) * 100 : 0;
+}
+
+function inverseGarchScalar(garchAnnVolPct: number): number {
+  return r2(clamp(12 / Math.max(8, garchAnnVolPct || 35), 0.35, 1.0));
+}
+
 export function createInitialForwardSession(nowIso = new Date().toISOString()): ForwardTestSessionState {
   const nowMs = Date.parse(nowIso) || Date.now();
+  const todayUtc = nowIso.slice(0, 10);
   const base: Omit<ForwardTestSessionState, "proofHash"> = {
     sessionId: "demo-tier1-primary",
     mode: "DEMO_PAPER_LIVE_MARKET",
@@ -337,6 +563,9 @@ export function createInitialForwardSession(nowIso = new Date().toISOString()): 
       },
     ],
     recentTrades: [],
+    onlineIndicators: {},
+    lastCandleSyncAt: null,
+    computeBudget: defaultComputeBudget(todayUtc),
   };
   return {
     ...base,
@@ -356,6 +585,46 @@ function getSpotExposureUsd(candidates: ForwardCandidateRuntime[]): number {
   }, 0);
 }
 
+function maybeRatchetTrailingStop(
+  cand: ForwardCandidateRuntime,
+  markPrice: number,
+  atr: number,
+  nowIso: string
+): ForwardTradeRecord | null {
+  const pos = cand.position;
+  if (!pos || pos.direction !== "LONG" || !(atr > 0)) return null;
+  let nextStop = pos.stopPrice;
+  if (markPrice >= pos.entryPrice + 1.5 * atr) {
+    nextStop = Math.max(nextStop, pos.entryPrice * 1.0015);
+  }
+  if (markPrice >= pos.entryPrice + 2.5 * atr) {
+    nextStop = Math.max(nextStop, markPrice - 1.8 * atr);
+  }
+  if (nextStop > pos.stopPrice * 1.0025) {
+    const oldStop = pos.stopPrice;
+    pos.stopPrice = r6(nextStop);
+    cand.trailingStopActive = true;
+    return makeTradeRecord({
+      ts: nowIso,
+      candidateId: cand.spec.id,
+      symbol: pos.symbol,
+      action: "TRAIL_STOP",
+      side: "NONE",
+      price: r6(markPrice),
+      execPrice: pos.stopPrice,
+      sizeUsd: pos.sizeUsd,
+      spreadBps: cand.lastSpreadBps,
+      slippageBps: 0,
+      feeUsd: 0,
+      pnlUsd: 0,
+      guardAction: "CHANDELIER_TRAIL",
+      sixGateTrace: { risk: `STOP ${r4(oldStop)} -> ${r4(pos.stopPrice)}`, logger: "APPENDED" },
+      reason: `Trailing stop ratcheted upward from $${r4(oldStop)} to $${r4(pos.stopPrice)} (mark $${r4(markPrice)}).`,
+    });
+  }
+  return null;
+}
+
 function closeSpotPosition(
   cand: ForwardCandidateRuntime,
   bidPrice: number,
@@ -373,6 +642,7 @@ function closeSpotPosition(
   const netPnl = r2((execPrice - pos.entryPrice) * pos.units - feeUsd);
   cand.realizedPnlUsd = r2(cand.realizedPnlUsd + netPnl);
   cand.unrealizedPnlUsd = 0;
+  cand.trailingStopActive = false;
   cand.tradesCount += 1;
   if (netPnl > 0) cand.winsCount += 1;
   cand.position = null;
@@ -427,6 +697,7 @@ function openSpotPosition(
   };
   cand.realizedPnlUsd = r2(cand.realizedPnlUsd - feeUsd);
   cand.unrealizedPnlUsd = 0;
+  cand.trailingStopActive = false;
   cand.tradesCount += 1;
   return makeTradeRecord({
     ts: nowIso,
@@ -450,15 +721,55 @@ function openSpotPosition(
 export function evaluateForwardTestTick(
   prev: ForwardTestSessionState,
   bundle: ForwardMarketBundle,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  triggerSource: ForwardTriggerSource = "LOCAL_DAEMON"
 ): { nextState: ForwardTestSessionState; newTrades: ForwardTradeRecord[] } {
+  const cpuStart = nowPerfMs();
   const nowIso = new Date(nowMs).toISOString();
+  const todayUtc = nowIso.slice(0, 10);
   const prevTickMs = Date.parse(prev.lastTickAt) || nowMs;
   const elapsedSec = Math.max(0, Math.min(86_400, (nowMs - prevTickMs) / 1000));
   const macroNews = buildMacroStatus(nowMs);
   const newTrades: ForwardTradeRecord[] = [];
+  const fetchMode: ForwardFetchMode =
+    bundle.fetchMode ?? (Object.keys(bundle.candles4h).length > 0 ? "DEEP_SYNC" : "FAST_O1");
 
-  // Deep clone candidates so input state is never mutated
+  // 1. Multi-venue median outlier sanitization
+  const safeQuotes: Record<string, ForwardMarketQuote | undefined> = {};
+  const outlierCountBySym: Record<string, number> = {};
+  for (const sym of ["BTC", "ETH", "SOL", "DOGE", "USDC"] as const) {
+    const res = sanitizeQuoteWithMedian(sym, bundle.quotes[sym], bundle, nowIso);
+    safeQuotes[sym] = res.quote;
+    if (res.rejected) {
+      outlierCountBySym[sym] = 1;
+      newTrades.push(res.rejected);
+    }
+  }
+
+  // 2. O(1) incremental online indicators (re-anchored automatically on DEEP_SYNC)
+  const onlineIndicators: Record<string, OnlineAssetIndicators> = {
+    ...(prev.onlineIndicators ?? {}),
+  };
+  let lastCandleSyncAt = prev.lastCandleSyncAt ?? null;
+  for (const sym of ["BTC", "ETH", "SOL", "DOGE"] as const) {
+    const q = safeQuotes[sym];
+    if (!q) continue;
+    const updated = updateAssetOnlineState(
+      onlineIndicators[sym],
+      q.price,
+      bundle.candles1h[sym],
+      bundle.candles4h[sym],
+      elapsedSec,
+      nowIso,
+      outlierCountBySym[sym] ?? 0
+    );
+    onlineIndicators[sym] = updated;
+    if (updated.lastCandleSyncAt === nowIso) {
+      lastCandleSyncAt = nowIso;
+    }
+  }
+
+  // Deep clone candidates for immutability
   const byId = new Map<ForwardCandidateId, ForwardCandidateRuntime>();
   const candidates: ForwardCandidateRuntime[] = PROMOTED_TIER1_CANDIDATES.map((spec) => {
     const existing = prev.candidates.find((c) => c.spec.id === spec.id);
@@ -473,29 +784,17 @@ export function evaluateForwardTestTick(
     return cloned;
   });
 
-  const diag1h: Record<string, CandleDiagnostics> = {
-    BTC: analyzeCandles(bundle.candles1h.BTC),
-    ETH: analyzeCandles(bundle.candles1h.ETH),
-    SOL: analyzeCandles(bundle.candles1h.SOL),
-  };
-  const diag4h: Record<string, CandleDiagnostics> = {
-    BTC: analyzeCandles(bundle.candles4h.BTC),
-    ETH: analyzeCandles(bundle.candles4h.ETH),
-    SOL: analyzeCandles(bundle.candles4h.SOL),
-    DOGE: analyzeCandles(bundle.candles4h.DOGE),
-  };
-
   let deskLocked = prev.deskLocked;
   let lockReason = prev.lockReason;
 
-  // Compute current SOL dynamic slippage for cross-venue arb check
-  const solQ = bundle.quotes.SOL;
-  const solLastC = diag1h.SOL.last;
+  // SOL cross-venue arb check with anti-stale-feed cap (<= 150 bps raw)
+  const solQ = safeQuotes.SOL;
+  const solInd = onlineIndicators.SOL;
   const solSlipBps = solQ
     ? computeDynamicSlippageBps(
-        solLastC?.o ?? solQ.price,
-        solLastC?.h ?? solQ.ask,
-        solLastC?.l ?? solQ.bid,
+        solQ.bid,
+        solQ.ask,
+        solQ.bid,
         solQ.price,
         0,
         solQ.spreadBps,
@@ -504,7 +803,11 @@ export function evaluateForwardTestTick(
     : 6;
   const arbCostBps = r2(5 + solSlipBps);
   const netArbBps = r2(bundle.rawSolArbBps - arbCostBps);
-  const arbActionable = bundle.solPricesByVenue.length >= 2 && netArbBps > 0 && macroNews.phase !== "SHOCK";
+  const arbActionable =
+    bundle.solPricesByVenue.length >= 2 &&
+    bundle.rawSolArbBps <= 150 &&
+    netArbBps >= 1.5 &&
+    macroNews.phase !== "SHOCK";
 
   const solArbSnapshot = {
     venuesCompared: bundle.solPricesByVenue.length,
@@ -517,10 +820,10 @@ export function evaluateForwardTestTick(
     solPricesByVenue: bundle.solPricesByVenue,
   };
 
-  // Mark-to-market existing positions first to verify global daily loss lock
+  // Mark-to-market open positions before daily loss lock check
   for (const cand of candidates) {
     if (!cand.position) continue;
-    const q = bundle.quotes[cand.position.symbol];
+    const q = safeQuotes[cand.position.symbol];
     if (!q) continue;
     cand.lastPrice = q.price;
     cand.lastSpreadBps = q.spreadBps;
@@ -540,7 +843,7 @@ export function evaluateForwardTestTick(
     lockReason = `Daily loss lock triggered at ${preDailyPnlPct.toFixed(2)}% (limit ${DAILY_LOSS_LOCK_PCT.toFixed(2)}%).`;
     for (const cand of candidates) {
       if (cand.position && cand.position.direction === "LONG") {
-        const q = bundle.quotes[cand.position.symbol];
+        const q = safeQuotes[cand.position.symbol];
         if (q) {
           const closed = closeSpotPosition(
             cand,
@@ -582,31 +885,38 @@ export function evaluateForwardTestTick(
 
   if (!deskLocked) {
     // ------------------------------------------------------------------
-    // FT-01: 10Y Multi-Asset Ensemble (1x Spot BTC sleeve, max $4,500)
+    // FT-01: 10Y Multi-Asset Ensemble (Kalman + Inverse-GARCH + Trailing Stop)
     // ------------------------------------------------------------------
     const ft01 = byId.get("FT-01")!;
-    const btcQ = bundle.quotes.BTC;
-    if (btcQ) {
+    const btcQ = safeQuotes.BTC;
+    const btcInd = onlineIndicators.BTC;
+    const ethInd = onlineIndicators.ETH;
+    if (btcQ && btcInd) {
       ft01.lastPrice = btcQ.price;
       ft01.lastSpreadBps = btcQ.spreadBps;
       ft01.lastUpdatedAt = nowIso;
+      const btcTrend = trendPct(btcInd.ema20_4h, btcInd.ema50_4h);
+      const ethTrend = ethInd ? trendPct(ethInd.ema20_4h, ethInd.ema50_4h) : btcTrend;
+      const solTrend = solInd ? trendPct(solInd.ema20_4h, solInd.ema50_4h) : btcTrend;
+      const compositeScore = (btcTrend + ethTrend + solTrend) / 3;
+      const volScalar = inverseGarchScalar(btcInd.garchAnnVolPct);
+      const kVelPct = btcQ.price > 0 ? r4((btcInd.kalmanVelocity / btcQ.price) * 100) : 0;
+      ft01.volScalar = volScalar;
+      ft01.garchAnnVolPct = btcInd.garchAnnVolPct;
+      ft01.kalmanVelocityPct = kVelPct;
 
-      const btcD = diag4h.BTC;
-      const ethD = diag4h.ETH;
-      const solD = diag4h.SOL;
-      const compositeScore = (btcD.trendPct + ethD.trendPct + solD.trendPct) / 3;
       const guard = evaluateSqueezeAndCrashGuard({
-        ret1: btcD.ret1,
-        ret3: btcD.ret3,
-        volRatio: btcD.volRatio,
+        ret1: btcInd.ret1,
+        ret3: btcInd.ret3,
+        volRatio: 1.5,
         timeframe: "4h",
         isMicin: false,
         spreadBps: btcQ.spreadBps,
       });
       const slipBps = computeDynamicSlippageBps(
-        btcD.last?.o ?? btcQ.price,
-        btcD.last?.h ?? btcQ.ask,
-        btcD.last?.l ?? btcQ.bid,
+        btcQ.bid,
+        btcQ.ask,
+        btcQ.bid,
         btcQ.price,
         0,
         btcQ.spreadBps,
@@ -616,15 +926,17 @@ export function evaluateForwardTestTick(
       ft01.regime = compositeScore > 0.3 ? "BULL_COMPOSITE" : compositeScore < -0.3 ? "BEAR_DEFENSIVE" : "NEUTRAL_CHOP";
 
       if (ft01.position && ft01.position.direction === "LONG") {
+        const trail = maybeRatchetTrailingStop(ft01, btcQ.bid, btcInd.atr14_4h, nowIso);
+        if (trail) newTrades.push(trail);
         const hitStop = btcQ.bid <= ft01.position.stopPrice;
         const hitTp = btcQ.bid >= ft01.position.takeProfitPrice;
         if (guard.forceExitLong || hitStop || hitTp || compositeScore < -0.5) {
           const reason = guard.forceExitLong
             ? `Guard forced exit: ${guard.action}`
             : hitStop
-              ? `ATR stop triggered at ${btcQ.bid}`
+              ? `${ft01.trailingStopActive ? "Trailing" : "ATR"} stop triggered at $${btcQ.bid}`
               : hitTp
-                ? `Target reached at ${btcQ.bid}`
+                ? `Target reached at $${btcQ.bid}`
                 : `Composite trend reversed (${compositeScore.toFixed(2)}%)`;
           if (guard.forceExitLong) ft01.guardsTriggeredCount += 1;
           const t = closeSpotPosition(ft01, btcQ.bid, slipBps, nowIso, reason, guard.action, {
@@ -639,7 +951,7 @@ export function evaluateForwardTestTick(
           ft01.status = guard.forceExitLong ? "SHIELDED" : "ACTIVE";
           ft01.sixGateOutcome = "CLOSED_CLEAN";
         } else {
-          ft01.signal = "HOLD_LONG";
+          ft01.signal = ft01.trailingStopActive ? "HOLD_TRAILING" : "HOLD_LONG";
           ft01.guardAction = macroNews.phase === "SHOCK" ? "NEWS_SHOCK_HOLD" : "NONE";
           ft01.status = macroNews.phase === "SHOCK" ? "SHIELDED" : "ACTIVE";
           ft01.sixGateOutcome = "POSITION_OPEN";
@@ -654,7 +966,12 @@ export function evaluateForwardTestTick(
         if (blocked) {
           ft01.status = "SHIELDED";
           ft01.signal = "SHIELD_BLOCKED";
-          ft01.guardAction = macroNews.phase !== "NORMAL" && macroNews.phase !== "POST_NEWS" ? `NEWS_${macroNews.phase}` : guard.action !== "NONE" ? guard.action : "SPREAD_SHIELD";
+          ft01.guardAction =
+            macroNews.phase === "SHOCK" || macroNews.phase === "PRE_NEWS"
+              ? `NEWS_${macroNews.phase}`
+              : guard.action !== "NONE"
+                ? guard.action
+                : "SPREAD_SHIELD";
           ft01.guardsTriggeredCount += 1;
           ft01.sixGateOutcome = "BLOCKED_AT_SKEPTIC";
           newTrades.push(
@@ -676,27 +993,27 @@ export function evaluateForwardTestTick(
               reason: `Entry blocked by ${ft01.guardAction} (spread ${btcQ.spreadBps} bps, phase ${macroNews.phase}).`,
             })
           );
-        } else if (compositeScore > 0.15 && availExp >= 1000) {
-          const sizeUsd = Math.min(4_500, availExp);
-          const atr = btcD.atr14 > 0 ? btcD.atr14 : btcQ.price * 0.025;
+        } else if (compositeScore > 0.15 && kVelPct >= -0.08 && availExp >= 1000) {
+          const sizedUsd = r2(Math.min(4_500 * volScalar, availExp));
+          const atr = btcInd.atr14_4h > 0 ? btcInd.atr14_4h : btcQ.price * 0.025;
           const stopPx = Math.max(btcQ.price * 0.92, btcQ.price - 2.4 * atr);
           const tpPx = btcQ.price + 4.8 * atr;
           const t = openSpotPosition(
             ft01,
             "BTC",
             btcQ.ask,
-            sizeUsd,
+            sizedUsd,
             stopPx,
             tpPx,
             slipBps,
             nowIso,
-            `Composite 4h trend +${compositeScore.toFixed(2)}% cleared all 6 gates (1x spot).`,
+            `Composite +${compositeScore.toFixed(2)}%, Kalman v=${kVelPct}%, GARCH volScalar=${volScalar}.`,
             "NONE",
             {
               scout: `BTC@${btcQ.price}`,
               analyst: `COMP=+${compositeScore.toFixed(2)}%`,
               skeptic: "CLEARED",
-              risk: `APPROVED($${sizeUsd})`,
+              risk: `GARCH_SIZED($${sizedUsd})`,
             }
           );
           newTrades.push(t);
@@ -714,21 +1031,29 @@ export function evaluateForwardTestTick(
     }
 
     // ------------------------------------------------------------------
-    // FT-02: USDC Depeg Mean-Reversion Specialist (OU)
+    // FT-02: 2-Tier USDC OU Depeg Ladder
     // ------------------------------------------------------------------
     const ft02 = byId.get("FT-02")!;
-    const usdcQ = bundle.quotes.USDC;
+    const usdcQ = safeQuotes.USDC;
     if (usdcQ) {
       ft02.lastPrice = usdcQ.price;
       ft02.lastSpreadBps = usdcQ.spreadBps;
       ft02.lastUpdatedAt = nowIso;
       const depegBps = r2((usdcQ.price - 1.0) * 10_000);
-      ft02.regime = usdcQ.price <= 0.9975 ? "DEPEG_DISCOUNT" : "PEG_STABLE";
+      ft02.regime =
+        usdcQ.price <= 0.9935
+          ? "DEPEG_TIER2"
+          : usdcQ.price <= 0.9975
+            ? "DEPEG_TIER1"
+            : "PEG_STABLE";
       const slipBps = Math.max(0.5, usdcQ.spreadBps * 0.5 + 1.0);
 
       if (ft02.position && ft02.position.direction === "LONG") {
-        if (usdcQ.bid >= 0.9996 || usdcQ.bid <= 0.96) {
-          const reason = usdcQ.bid >= 0.9996 ? `USDC peg recovered to $${usdcQ.bid}` : `USDC hard depeg stop at $${usdcQ.bid}`;
+        if (usdcQ.bid >= 0.9996 || usdcQ.bid <= 0.955) {
+          const reason =
+            usdcQ.bid >= 0.9996
+              ? `USDC peg recovered to $${usdcQ.bid}`
+              : `USDC hard depeg stop at $${usdcQ.bid}`;
           const t = closeSpotPosition(ft02, usdcQ.bid, slipBps, nowIso, reason, "NONE", {
             scout: `USDC@${usdcQ.price}`,
             analyst: `DEPEG=${depegBps}bps`,
@@ -738,34 +1063,86 @@ export function evaluateForwardTestTick(
           if (t) newTrades.push(t);
           ft02.signal = "WATCHING_PEG";
           ft02.sixGateOutcome = "CLOSED_CLEAN";
+        } else if (
+          usdcQ.price <= 0.9935 &&
+          ft02.position.sizeUsd < 3_500 &&
+          macroNews.phase !== "SHOCK"
+        ) {
+          const availExp = Math.max(0, MAX_SPOT_EXPOSURE_USD - getSpotExposureUsd(candidates));
+          const addUsd = Math.min(2_000, availExp);
+          if (addUsd >= 500) {
+            const execPrice = usdcQ.ask * (1 + slipBps / 10_000);
+            const feeUsd = r2(addUsd * (BASE_TAKER_FEE_BPS / 10_000));
+            const addUnits = (addUsd - feeUsd) / execPrice;
+            const totalUnits = ft02.position.units + addUnits;
+            const newAvg =
+              (ft02.position.entryPrice * ft02.position.units + execPrice * addUnits) / totalUnits;
+            ft02.position.units = Number(totalUnits.toFixed(8));
+            ft02.position.entryPrice = r6(newAvg);
+            ft02.position.sizeUsd = r2(ft02.position.sizeUsd + addUsd);
+            ft02.realizedPnlUsd = r2(ft02.realizedPnlUsd - feeUsd);
+            ft02.tradesCount += 1;
+            ft02.signal = "SCALE_IN_T2";
+            ft02.sixGateOutcome = "LADDER_TIER2_ACTIVE";
+            newTrades.push(
+              makeTradeRecord({
+                ts: nowIso,
+                candidateId: "FT-02",
+                symbol: "USDC",
+                action: "SCALE_IN",
+                side: "BUY",
+                price: usdcQ.ask,
+                execPrice: r6(execPrice),
+                sizeUsd: addUsd,
+                spreadBps: usdcQ.spreadBps,
+                slippageBps: r2(slipBps),
+                feeUsd,
+                pnlUsd: r2(-feeUsd),
+                guardAction: "OU_LADDER_T2",
+                sixGateTrace: {
+                  scout: `USDC@${usdcQ.price}`,
+                  analyst: `TIER2_DEPEG=${depegBps}bps`,
+                  risk: `ADD=$${addUsd}`,
+                  executor: "PAPER_SCALE_IN",
+                  logger: "APPENDED",
+                },
+                reason: `USDC Tier-2 depeg (${depegBps} bps) triggered OU ladder scale-in (+$${addUsd}).`,
+              })
+            );
+          }
         } else {
           ft02.signal = "HOLD_REVERSION";
           ft02.sixGateOutcome = "POSITION_OPEN";
         }
       } else {
         const availExp = Math.max(0, MAX_SPOT_EXPOSURE_USD - getSpotExposureUsd(candidates));
-        if (usdcQ.price <= 0.9975 && usdcQ.spreadBps <= 30 && availExp >= 1000 && macroNews.phase !== "SHOCK") {
-          const sizeUsd = Math.min(4_000, availExp);
+        if (
+          usdcQ.price <= 0.9975 &&
+          usdcQ.spreadBps <= 30 &&
+          availExp >= 1000 &&
+          macroNews.phase !== "SHOCK"
+        ) {
+          const sizeUsd = Math.min(2_000, availExp);
           const t = openSpotPosition(
             ft02,
             "USDC",
             usdcQ.ask,
             sizeUsd,
-            0.96,
+            0.955,
             1.0,
             slipBps,
             nowIso,
-            `USDC discount ${depegBps} bps triggered OU mean-reversion entry.`,
+            `USDC Tier-1 depeg ${depegBps} bps triggered OU ladder entry ($${sizeUsd}).`,
             "NONE",
             {
               scout: `USDC@${usdcQ.price}`,
-              analyst: `DEPEG=${depegBps}bps`,
+              analyst: `TIER1_DEPEG=${depegBps}bps`,
               skeptic: "CLEARED",
               risk: `APPROVED($${sizeUsd})`,
             }
           );
           newTrades.push(t);
-          ft02.signal = "OPEN_DEPEG_LONG";
+          ft02.signal = "OPEN_DEPEG_T1";
           ft02.sixGateOutcome = "EXECUTED_PAPER_FILL";
         } else {
           ft02.status = "ACTIVE";
@@ -777,48 +1154,54 @@ export function evaluateForwardTestTick(
     }
 
     // ------------------------------------------------------------------
-    // FT-03: BTC/ETH/SOL Regime-Adaptive Trend + Guards (1h/4h)
+    // FT-03: Vol-Adjusted Momentum Rotation + Kalman Velocity + Trailing Stop
     // ------------------------------------------------------------------
     const ft03 = byId.get("FT-03")!;
     ft03.lastUpdatedAt = nowIso;
     if (ft03.position && ft03.position.direction === "LONG") {
       const sym = ft03.position.symbol;
-      const q = bundle.quotes[sym];
-      const d = diag1h[sym] ?? diag4h[sym];
-      if (q && d) {
+      const q = safeQuotes[sym];
+      const ind = onlineIndicators[sym];
+      if (q && ind) {
         ft03.lastPrice = q.price;
         ft03.lastSpreadBps = q.spreadBps;
+        ft03.volScalar = inverseGarchScalar(ind.garchAnnVolPct);
+        ft03.garchAnnVolPct = ind.garchAnnVolPct;
+        ft03.kalmanVelocityPct = q.price > 0 ? r4((ind.kalmanVelocity / q.price) * 100) : 0;
+        const trail = maybeRatchetTrailingStop(ft03, q.bid, ind.atr14_1h, nowIso);
+        if (trail) newTrades.push(trail);
         const guard = evaluateSqueezeAndCrashGuard({
-          ret1: d.ret1,
-          ret3: d.ret3,
-          volRatio: d.volRatio,
+          ret1: ind.ret1,
+          ret3: ind.ret3,
+          volRatio: 1.5,
           timeframe: "1h",
           isMicin: false,
           spreadBps: q.spreadBps,
         });
         const slipBps = computeDynamicSlippageBps(
-          d.last?.o ?? q.price,
-          d.last?.h ?? q.ask,
-          d.last?.l ?? q.bid,
+          q.bid,
+          q.ask,
+          q.bid,
           q.price,
           0,
           q.spreadBps,
           macroNews.spreadMultiplier
         );
+        const t1 = trendPct(ind.ema20_1h, ind.ema50_1h);
         const hitStop = q.bid <= ft03.position.stopPrice;
         const hitTp = q.bid >= ft03.position.takeProfitPrice;
-        if (guard.forceExitLong || hitStop || hitTp || d.trendPct < -0.25) {
+        if (guard.forceExitLong || hitStop || hitTp || t1 < -0.25) {
           if (guard.forceExitLong) ft03.guardsTriggeredCount += 1;
           const reason = guard.forceExitLong
             ? `Guard forced exit on ${sym}: ${guard.action}`
             : hitStop
-              ? `ATR stop hit on ${sym} @ $${q.bid}`
+              ? `${ft03.trailingStopActive ? "Trailing" : "ATR"} stop hit on ${sym} @ $${q.bid}`
               : hitTp
                 ? `Take-profit hit on ${sym} @ $${q.bid}`
-                : `${sym} 1h trend reversed (${d.trendPct.toFixed(2)}%)`;
+                : `${sym} 1h trend reversed (${t1.toFixed(2)}%)`;
           const t = closeSpotPosition(ft03, q.bid, slipBps, nowIso, reason, guard.action, {
             scout: `${sym}@${q.price}`,
-            analyst: `TREND=${d.trendPct.toFixed(2)}%`,
+            analyst: `TREND=${t1.toFixed(2)}%`,
             skeptic: guard.action === "NONE" ? "CLEARED" : guard.action,
             risk: "EXIT_AUTHORIZED",
           });
@@ -828,66 +1211,86 @@ export function evaluateForwardTestTick(
           ft03.status = guard.forceExitLong ? "SHIELDED" : "ACTIVE";
           ft03.sixGateOutcome = "CLOSED_CLEAN";
         } else {
-          ft03.regime = d.sweep ? `TREND_${d.sweep}` : "UPTREND_CONFIRMED";
-          ft03.signal = `HOLD_${sym}`;
-          ft03.guardAction = d.sweep ? `SWEEP_${d.sweep}` : "NONE";
+          ft03.regime = "UPTREND_CONFIRMED";
+          ft03.signal = ft03.trailingStopActive ? `TRAIL_${sym}` : `HOLD_${sym}`;
+          ft03.guardAction = "NONE";
           ft03.status = "ACTIVE";
           ft03.sixGateOutcome = "POSITION_OPEN";
         }
       }
     } else {
       const ranked = (["SOL", "ETH", "BTC"] as const)
-        .filter((s) => Boolean(bundle.quotes[s]))
-        .map((sym) => ({
-          sym,
-          q: bundle.quotes[sym],
-          d1: diag1h[sym],
-          d4: diag4h[sym],
-          score: diag1h[sym].trendPct * 0.55 + diag4h[sym].trendPct * 0.45,
-        }))
-        .sort((a, b) => b.score - a.score);
+        .filter((s) => Boolean(safeQuotes[s] && onlineIndicators[s]))
+        .map((sym) => {
+          const q = safeQuotes[sym]!;
+          const ind = onlineIndicators[sym]!;
+          const t1 = trendPct(ind.ema20_1h, ind.ema50_1h);
+          const t4 = trendPct(ind.ema20_4h, ind.ema50_4h);
+          const rawScore = t1 * 0.55 + t4 * 0.45;
+          const volAdjScore = rawScore / Math.max(15, ind.garchAnnVolPct);
+          const kVelPct = q.price > 0 ? (ind.kalmanVelocity / q.price) * 100 : 0;
+          const sweep = detectLiquiditySweep(
+            q.bid,
+            q.ask,
+            q.bid,
+            q.price,
+            ind.rollingLow20,
+            ind.rollingHigh20,
+            ind.atr14_1h
+          );
+          return { sym, q, ind, t1, rawScore, volAdjScore, kVelPct, sweep };
+        })
+        .sort((a, b) => b.volAdjScore - a.volAdjScore);
 
       const best = ranked[0];
       if (best) {
         ft03.lastPrice = best.q.price;
         ft03.lastSpreadBps = best.q.spreadBps;
+        const volScalar = inverseGarchScalar(best.ind.garchAnnVolPct);
+        ft03.volScalar = volScalar;
+        ft03.garchAnnVolPct = best.ind.garchAnnVolPct;
+        ft03.kalmanVelocityPct = r4(best.kVelPct);
         const guard = evaluateSqueezeAndCrashGuard({
-          ret1: best.d1.ret1,
-          ret3: best.d1.ret3,
-          volRatio: best.d1.volRatio,
+          ret1: best.ind.ret1,
+          ret3: best.ind.ret3,
+          volRatio: 1.5,
           timeframe: "1h",
           isMicin: false,
           spreadBps: best.q.spreadBps,
         });
         const slipBps = computeDynamicSlippageBps(
-          best.d1.last?.o ?? best.q.price,
-          best.d1.last?.h ?? best.q.ask,
-          best.d1.last?.l ?? best.q.bid,
+          best.q.bid,
+          best.q.ask,
+          best.q.bid,
           best.q.price,
           0,
           best.q.spreadBps,
           macroNews.spreadMultiplier
         );
         const availExp = Math.max(0, MAX_SPOT_EXPOSURE_USD - getSpotExposureUsd(candidates));
+        const antiChase = best.ind.ret3 >= 0.06;
         const blocked =
           macroNews.phase === "SHOCK" ||
           macroNews.phase === "PRE_NEWS" ||
           guard.blockEntries ||
           best.q.spreadBps > 18 ||
-          best.d1.sweep === "BEAR_SWEEP";
+          best.sweep === "BEAR_SWEEP" ||
+          antiChase;
 
         if (blocked) {
           ft03.status = "SHIELDED";
-          ft03.regime = best.d1.sweep === "BEAR_SWEEP" ? "BEAR_SWEEP_DETECTED" : "VOL_SHIELD";
+          ft03.regime = antiChase ? "ANTI_CHASE_WAIT" : best.sweep === "BEAR_SWEEP" ? "BEAR_SWEEP_DETECTED" : "VOL_SHIELD";
           ft03.signal = "SHIELD_BLOCKED";
           ft03.guardAction =
             macroNews.phase === "SHOCK" || macroNews.phase === "PRE_NEWS"
               ? `NEWS_${macroNews.phase}`
-              : best.d1.sweep === "BEAR_SWEEP"
-                ? "BEAR_SWEEP_BLOCK"
-                : guard.action !== "NONE"
-                  ? guard.action
-                  : "SPREAD_SHIELD";
+              : antiChase
+                ? "ANTI_CHASE_GUARD"
+                : best.sweep === "BEAR_SWEEP"
+                  ? "BEAR_SWEEP_BLOCK"
+                  : guard.action !== "NONE"
+                    ? guard.action
+                    : "SPREAD_SHIELD";
           ft03.guardsTriggeredCount += 1;
           ft03.sixGateOutcome = "BLOCKED_AT_SKEPTIC";
           newTrades.push(
@@ -909,27 +1312,27 @@ export function evaluateForwardTestTick(
               reason: `FT-03 blocked ${best.sym} entry via ${ft03.guardAction}.`,
             })
           );
-        } else if (best.d1.trendPct > 0.1 && best.score > 0.05 && availExp >= 1000) {
-          const sizeUsd = Math.min(4_500, availExp);
-          const atr = best.d1.atr14 > 0 ? best.d1.atr14 : best.q.price * 0.018;
+        } else if (best.t1 > 0.1 && best.rawScore > 0.05 && best.kVelPct > -0.05 && availExp >= 1000) {
+          const sizedUsd = r2(Math.min(4_500 * volScalar, availExp));
+          const atr = best.ind.atr14_1h > 0 ? best.ind.atr14_1h : best.q.price * 0.018;
           const stopPx = Math.max(best.q.price * 0.93, best.q.price - 2.2 * atr);
           const tpPx = best.q.price + 4.5 * atr;
           const t = openSpotPosition(
             ft03,
             best.sym,
             best.q.ask,
-            sizeUsd,
+            sizedUsd,
             stopPx,
             tpPx,
             slipBps,
             nowIso,
-            `${best.sym} ranked #1 major trend (score +${best.score.toFixed(2)}%, 1h EMA20>EMA50).`,
+            `${best.sym} #1 vol-adj trend (score +${best.rawScore.toFixed(2)}%, GARCH scalar ${volScalar}).`,
             "NONE",
             {
               scout: `${best.sym}@${best.q.price}`,
-              analyst: `SCORE=+${best.score.toFixed(2)}%`,
+              analyst: `VOL_SCORE=${best.volAdjScore.toFixed(3)}`,
               skeptic: "CLEARED",
-              risk: `APPROVED($${sizeUsd})`,
+              risk: `GARCH_SIZED($${sizedUsd})`,
             }
           );
           newTrades.push(t);
@@ -939,7 +1342,7 @@ export function evaluateForwardTestTick(
           ft03.status = "ACTIVE";
           ft03.sixGateOutcome = "EXECUTED_PAPER_FILL";
         } else {
-          ft03.regime = best.score < 0 ? "BEAR_FLAT" : "RANGE_CHOP";
+          ft03.regime = best.rawScore < 0 ? "BEAR_FLAT" : "RANGE_CHOP";
           ft03.signal = "WATCHING_FLAT";
           ft03.guardAction = "NONE";
           ft03.status = "ACTIVE";
@@ -949,27 +1352,33 @@ export function evaluateForwardTestTick(
     }
 
     // ------------------------------------------------------------------
-    // FT-04: DOGE Guarded Trend + Pump-Dump Kill-Switch (4h, max $2,000)
+    // FT-04: DOGE Guarded Trend + Inverse-GARCH + Pump-Dump Kill-Switch
     // ------------------------------------------------------------------
     const ft04 = byId.get("FT-04")!;
-    const dogeQ = bundle.quotes.DOGE;
-    if (dogeQ) {
+    const dogeQ = safeQuotes.DOGE;
+    const dogeInd = onlineIndicators.DOGE;
+    if (dogeQ && dogeInd) {
       ft04.lastPrice = dogeQ.price;
       ft04.lastSpreadBps = dogeQ.spreadBps;
       ft04.lastUpdatedAt = nowIso;
-      const d = diag4h.DOGE;
+      const dTrend = trendPct(dogeInd.ema20_4h, dogeInd.ema50_4h);
+      const volScalar = inverseGarchScalar(dogeInd.garchAnnVolPct);
+      ft04.volScalar = volScalar;
+      ft04.garchAnnVolPct = dogeInd.garchAnnVolPct;
+      ft04.kalmanVelocityPct = dogeQ.price > 0 ? r4((dogeInd.kalmanVelocity / dogeQ.price) * 100) : 0;
+
       const guard = evaluateSqueezeAndCrashGuard({
-        ret1: d.ret1,
-        ret3: d.ret3,
-        volRatio: d.volRatio,
+        ret1: dogeInd.ret1,
+        ret3: dogeInd.ret3,
+        volRatio: 1.5,
         timeframe: "4h",
         isMicin: true,
         spreadBps: dogeQ.spreadBps,
       });
       const slipBps = computeDynamicSlippageBps(
-        d.last?.o ?? dogeQ.price,
-        d.last?.h ?? dogeQ.ask,
-        d.last?.l ?? dogeQ.bid,
+        dogeQ.bid,
+        dogeQ.ask,
+        dogeQ.bid,
         dogeQ.price,
         0,
         dogeQ.spreadBps,
@@ -977,20 +1386,22 @@ export function evaluateForwardTestTick(
       );
 
       if (ft04.position && ft04.position.direction === "LONG") {
+        const trail = maybeRatchetTrailingStop(ft04, dogeQ.bid, dogeInd.atr14_4h, nowIso);
+        if (trail) newTrades.push(trail);
         const hitStop = dogeQ.bid <= ft04.position.stopPrice;
         const hitTp = dogeQ.bid >= ft04.position.takeProfitPrice;
-        if (guard.forceExitLong || hitStop || hitTp || d.trendPct < -0.4) {
+        if (guard.forceExitLong || hitStop || hitTp || dTrend < -0.4) {
           if (guard.forceExitLong) ft04.guardsTriggeredCount += 1;
           const reason = guard.forceExitLong
             ? `Micin kill-switch triggered: ${guard.action}`
             : hitStop
-              ? `DOGE ATR stop hit @ $${dogeQ.bid}`
+              ? `DOGE ${ft04.trailingStopActive ? "trailing" : "ATR"} stop hit @ $${dogeQ.bid}`
               : hitTp
                 ? `DOGE take-profit hit @ $${dogeQ.bid}`
-                : `DOGE 4h trend reversed (${d.trendPct.toFixed(2)}%)`;
+                : `DOGE 4h trend reversed (${dTrend.toFixed(2)}%)`;
           const t = closeSpotPosition(ft04, dogeQ.bid, slipBps, nowIso, reason, guard.action, {
             scout: `DOGE@${dogeQ.price}`,
-            analyst: `TREND=${d.trendPct.toFixed(2)}%`,
+            analyst: `TREND=${dTrend.toFixed(2)}%`,
             skeptic: guard.action === "NONE" ? "CLEARED" : guard.action,
             risk: "EXIT_AUTHORIZED",
           });
@@ -1000,7 +1411,7 @@ export function evaluateForwardTestTick(
           ft04.guardAction = guard.action;
           ft04.sixGateOutcome = "CLOSED_CLEAN";
         } else {
-          ft04.signal = "HOLD_LONG";
+          ft04.signal = ft04.trailingStopActive ? "HOLD_TRAILING" : "HOLD_LONG";
           ft04.guardAction = "NONE";
           ft04.sixGateOutcome = "POSITION_OPEN";
         }
@@ -1041,25 +1452,25 @@ export function evaluateForwardTestTick(
               reason: `DOGE blocked by ${ft04.guardAction} (spread ${dogeQ.spreadBps} bps).`,
             })
           );
-        } else if (d.trendPct > 0.25 && availExp >= 1000) {
-          const sizeUsd = Math.min(2_000, availExp);
-          const atr = d.atr14 > 0 ? d.atr14 : dogeQ.price * 0.04;
+        } else if (dTrend > 0.25 && availExp >= 700) {
+          const sizedUsd = r2(Math.min(2_000 * volScalar, availExp));
+          const atr = dogeInd.atr14_4h > 0 ? dogeInd.atr14_4h : dogeQ.price * 0.04;
           const t = openSpotPosition(
             ft04,
             "DOGE",
             dogeQ.ask,
-            sizeUsd,
+            sizedUsd,
             Math.max(dogeQ.price * 0.9, dogeQ.price - 2.2 * atr),
             dogeQ.price + 4.4 * atr,
             slipBps,
             nowIso,
-            `DOGE 4h uptrend +${d.trendPct.toFixed(2)}% cleared pump-dump kill-switch.`,
+            `DOGE 4h uptrend +${dTrend.toFixed(2)}% cleared pump-dump kill-switch (GARCH scalar ${volScalar}).`,
             "NONE",
             {
               scout: `DOGE@${dogeQ.price}`,
-              analyst: `TREND=+${d.trendPct.toFixed(2)}%`,
+              analyst: `TREND=+${dTrend.toFixed(2)}%`,
               skeptic: "CLEARED",
-              risk: `APPROVED($${sizeUsd})`,
+              risk: `GARCH_SIZED($${sizedUsd})`,
             }
           );
           newTrades.push(t);
@@ -1069,7 +1480,7 @@ export function evaluateForwardTestTick(
           ft04.status = "ACTIVE";
           ft04.sixGateOutcome = "EXECUTED_PAPER_FILL";
         } else {
-          ft04.regime = d.trendPct < 0 ? "MEME_DOWNTREND" : "MEME_CHOP";
+          ft04.regime = dTrend < 0 ? "MEME_DOWNTREND" : "MEME_CHOP";
           ft04.signal = "WATCHING_FLAT";
           ft04.guardAction = "NONE";
           ft04.status = "ACTIVE";
@@ -1079,11 +1490,18 @@ export function evaluateForwardTestTick(
     }
 
     // ------------------------------------------------------------------
-    // FT-05: Meteora DLMM LP ($5,000) + SOL CEX-DEX Spread Arb
+    // FT-05: Meteora DLMM Auto-Rebalance LP + Outlier-Capped SOL Arb
     // ------------------------------------------------------------------
     const ft05 = byId.get("FT-05")!;
     const pool = bundle.meteoraPool;
     ft05.lastUpdatedAt = nowIso;
+    if (solInd) {
+      ft05.garchAnnVolPct = solInd.garchAnnVolPct;
+      ft05.volScalar = inverseGarchScalar(solInd.garchAnnVolPct);
+      ft05.kalmanVelocityPct =
+        solQ && solQ.price > 0 ? r4((solInd.kalmanVelocity / solQ.price) * 100) : 0;
+    }
+
     if (pool && pool.price > 0) {
       ft05.lastPrice = pool.price;
       ft05.lastSpreadBps = pool.feeBps;
@@ -1136,24 +1554,72 @@ export function evaluateForwardTestTick(
           })
         );
       } else if (ft05.position && ft05.position.direction === "LP_ACTIVE") {
-        // Pro-rata conservative fee accrual (capped 150% APR * 65% bin efficiency)
         const cappedApr = Math.min(150, Math.max(0, pool.aprPct));
-        const feeDelta = elapsedSec > 0 ? ft05.position.sizeUsd * (cappedApr / 100) * 0.65 * (elapsedSec / 31_536_000) : 0;
+        const feeDelta =
+          elapsedSec > 0
+            ? ft05.position.sizeUsd * (cappedApr / 100) * 0.65 * (elapsedSec / 31_536_000)
+            : 0;
         ft05.position.accruedLpFeesUsd = r4(ft05.position.accruedLpFeesUsd + feeDelta);
-        // Concentrated LP IL approximation vs entry price
         const ratio = ft05.position.entryPrice > 0 ? pool.price / ft05.position.entryPrice : 1;
-        const ilPct = ratio > 0 ? (2 * Math.sqrt(ratio)) / (1 + ratio) - 1 : 0;
-        const ilUsd = ft05.position.sizeUsd * ilPct * 1.6;
-        // 50% SOL inventory MTM delta
-        const invDelta = (pool.price - ft05.position.entryPrice) * ft05.position.units;
-        ft05.position.markPrice = pool.price;
-        ft05.position.unrealizedPnlUsd = r2(invDelta + ilUsd + ft05.position.accruedLpFeesUsd);
-        ft05.unrealizedPnlUsd = ft05.position.unrealizedPnlUsd;
-        ft05.signal = arbActionable ? `LP+ARB_${netArbBps}bps` : "LP_ACCRUING";
-        ft05.sixGateOutcome = "POSITION_OPEN";
+        const driftPct = Math.abs(ratio - 1);
+
+        if (driftPct > 0.12 && macroNews.phase !== "SHOCK") {
+          // Smart Meteora DLMM Range Auto-Rebalance to keep LP earning 24/7
+          const ilPct = ratio > 0 ? (2 * Math.sqrt(ratio)) / (1 + ratio) - 1 : 0;
+          const ilUsd = ft05.position.sizeUsd * ilPct * 1.6;
+          const invDelta = (pool.price - ft05.position.entryPrice) * ft05.position.units;
+          const rebalanceFee = r2(ft05.position.sizeUsd * 0.0008); // 8 bps swap rebalance cost
+          const realizedLeg = r2(invDelta + ilUsd + ft05.position.accruedLpFeesUsd - rebalanceFee);
+          const oldEntry = ft05.position.entryPrice;
+          ft05.realizedPnlUsd = r2(ft05.realizedPnlUsd + realizedLeg);
+          ft05.unrealizedPnlUsd = 0;
+          ft05.position.entryPrice = pool.price;
+          ft05.position.markPrice = pool.price;
+          ft05.position.units = Number(((METEORA_LP_SIZE_USD * 0.5) / pool.price).toFixed(6));
+          ft05.position.stopPrice = r4(pool.price * 0.8);
+          ft05.position.takeProfitPrice = r4(pool.price * 1.25);
+          ft05.position.accruedLpFeesUsd = 0;
+          ft05.position.unrealizedPnlUsd = 0;
+          ft05.tradesCount += 1;
+          if (realizedLeg > 0) ft05.winsCount += 1;
+          ft05.signal = "LP_REBALANCED";
+          ft05.sixGateOutcome = "RANGE_RECENTERED";
+          newTrades.push(
+            makeTradeRecord({
+              ts: nowIso,
+              candidateId: "FT-05",
+              symbol: "SOL/USDC",
+              action: "REBALANCE_LP",
+              side: "LP",
+              price: pool.price,
+              execPrice: pool.price,
+              sizeUsd: METEORA_LP_SIZE_USD,
+              spreadBps: pool.feeBps,
+              slippageBps: 8,
+              feeUsd: rebalanceFee,
+              pnlUsd: realizedLeg,
+              guardAction: "DLMM_AUTO_REBALANCE",
+              sixGateTrace: {
+                analyst: `DRIFT=${(driftPct * 100).toFixed(1)}%`,
+                risk: `RECENTER $${oldEntry} -> $${pool.price}`,
+                executor: "PAPER_REBALANCE",
+                logger: "APPENDED",
+              },
+              reason: `Meteora DLMM auto-rebalanced after ${(driftPct * 100).toFixed(1)}% SOL drift ($${oldEntry} -> $${pool.price}).`,
+            })
+          );
+        } else {
+          const ilPct = ratio > 0 ? (2 * Math.sqrt(ratio)) / (1 + ratio) - 1 : 0;
+          const ilUsd = ft05.position.sizeUsd * ilPct * 1.6;
+          const invDelta = (pool.price - ft05.position.entryPrice) * ft05.position.units;
+          ft05.position.markPrice = pool.price;
+          ft05.position.unrealizedPnlUsd = r2(invDelta + ilUsd + ft05.position.accruedLpFeesUsd);
+          ft05.unrealizedPnlUsd = ft05.position.unrealizedPnlUsd;
+          ft05.signal = arbActionable ? `LP+ARB_${netArbBps}bps` : "LP_ACCRUING";
+          ft05.sixGateOutcome = "POSITION_OPEN";
+        }
       }
 
-      // Live cross-venue SOL arbitrage check
       if (arbActionable && bundle.arbBuyVenue && bundle.arbSellVenue) {
         const profitUsd = r2(ARB_CLIP_SIZE_USD * (netArbBps / 10_000));
         const arbFeeUsd = r2(ARB_CLIP_SIZE_USD * (arbCostBps / 10_000));
@@ -1196,7 +1662,7 @@ export function evaluateForwardTestTick(
     }
   }
 
-  // Final portfolio aggregation
+  // Final portfolio aggregation & compute budget accounting
   const realizedPnlUsd = r2(candidates.reduce((s, c) => s + c.realizedPnlUsd, 0));
   const unrealizedPnlUsd = r2(candidates.reduce((s, c) => s + c.unrealizedPnlUsd, 0));
   const equityUsd = r2(prev.startingCapitalUsd + realizedPnlUsd + unrealizedPnlUsd);
@@ -1219,13 +1685,48 @@ export function evaluateForwardTestTick(
         unrealizedPnlUsd,
         drawdownPct: curDdPct,
         openExposurePct,
-        btcPrice: bundle.quotes.BTC?.price ?? 0,
-        solPrice: bundle.quotes.SOL?.price ?? 0,
+        btcPrice: safeQuotes.BTC?.price ?? 0,
+        solPrice: safeQuotes.SOL?.price ?? 0,
       },
     ])
     .slice(-MAX_HISTORY_POINTS);
 
   const recentTrades = [...newTrades.slice().reverse(), ...prev.recentTrades].slice(0, MAX_RECENT_TRADES);
+
+  // Compute budget & CPU measurement
+  const tickCpuMs = r2(Math.max(0.01, nowPerfMs() - cpuStart));
+  const prevBudget = prev.computeBudget ?? defaultComputeBudget(todayUtc);
+  const sameDay = prevBudget.dailyDateUtc === todayUtc;
+  const dailyWorkerCalls = (sameDay ? prevBudget.dailyWorkerCalls : 0) + 1;
+  const dailyScheduledCalls =
+    (sameDay ? prevBudget.dailyScheduledCalls : 0) + (triggerSource === "CF_CRON_2M" ? 1 : 0);
+  const dailyUrgentCalls =
+    (sameDay ? prevBudget.dailyUrgentCalls : 0) + (triggerSource === "BROWSER_URGENT" ? 1 : 0);
+  const prevSamples = prevBudget.fastPathTicks + prevBudget.deepSyncTicks;
+  const avgTickCpuMs = r2(
+    prevSamples > 0
+      ? (prevBudget.avgTickCpuMs * prevSamples + tickCpuMs) / (prevSamples + 1)
+      : tickCpuMs
+  );
+  const computeBudget: ForwardComputeBudget = {
+    cronSchedule: CF_CRON_SCHEDULE,
+    plannedCronCallsPer24h: CF_PLANNED_CRON_CALLS_24H,
+    cfDailyQuotaLimit: CF_DAILY_QUOTA_LIMIT,
+    dailyDateUtc: todayUtc,
+    dailyWorkerCalls,
+    dailyScheduledCalls,
+    dailyUrgentCalls,
+    cfComputeUsagePct: r4((dailyWorkerCalls / CF_DAILY_QUOTA_LIMIT) * 100),
+    kvWritesPerDay: 0,
+    lastTickCpuMs: tickCpuMs,
+    avgTickCpuMs,
+    maxTickCpuMs: r2(Math.max(prevBudget.maxTickCpuMs, tickCpuMs)),
+    fastPathTicks: prevBudget.fastPathTicks + (fetchMode === "FAST_O1" ? 1 : 0),
+    deepSyncTicks: prevBudget.deepSyncTicks + (fetchMode === "DEEP_SYNC" ? 1 : 0),
+    lastFetchMode: fetchMode,
+    lastTriggerSource: triggerSource,
+    actionLatencyMode: "2m CF Cron + <10s Browser Watchdog",
+  };
 
   const nextBase: Omit<ForwardTestSessionState, "proofHash"> = {
     sessionId: prev.sessionId,
@@ -1254,6 +1755,9 @@ export function evaluateForwardTestTick(
     vetoedGroups: VETOED_GROUPS.map((v) => ({ ...v, symbols: [...v.symbols] })),
     equityCurve,
     recentTrades,
+    onlineIndicators,
+    lastCandleSyncAt,
+    computeBudget,
   };
 
   const proofHash = computeSha256({
@@ -1272,4 +1776,4 @@ export function evaluateForwardTestTick(
   };
 }
 
-export { applyBrowserLiveMtm } from "./mtm";
+export { applyBrowserLiveMtm, detectUrgentActionTrigger } from "./mtm";

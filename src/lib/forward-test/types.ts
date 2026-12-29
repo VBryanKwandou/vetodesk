@@ -60,10 +60,60 @@ export interface ForwardSolVenuePrice {
   price: number;
 }
 
+export type ForwardFetchMode = "FAST_O1" | "DEEP_SYNC";
+export type ForwardTriggerSource =
+  | "CF_CRON_2M"
+  | "BROWSER_URGENT"
+  | "OPERATOR_MANUAL"
+  | "LOCAL_DAEMON";
+
+export interface OnlineAssetIndicators {
+  kalmanLevel: number;
+  kalmanVelocity: number;
+  kalmanVar: number;
+  garchVar: number;
+  garchAnnVolPct: number;
+  ema20_1h: number;
+  ema50_1h: number;
+  ema20_4h: number;
+  ema50_4h: number;
+  atr14_1h: number;
+  atr14_4h: number;
+  rollingLow20: number;
+  rollingHigh20: number;
+  prevPrice: number;
+  ret1: number;
+  ret3: number;
+  lastCandleSyncAt: string | null;
+  outlierRejectedCount: number;
+}
+
+export interface ForwardComputeBudget {
+  cronSchedule: "*/2 * * * *";
+  plannedCronCallsPer24h: number;
+  cfDailyQuotaLimit: number;
+  dailyDateUtc: string;
+  dailyWorkerCalls: number;
+  dailyScheduledCalls: number;
+  dailyUrgentCalls: number;
+  cfComputeUsagePct: number;
+  kvWritesPerDay: 0;
+  lastTickCpuMs: number;
+  avgTickCpuMs: number;
+  maxTickCpuMs: number;
+  fastPathTicks: number;
+  deepSyncTicks: number;
+  lastFetchMode: ForwardFetchMode;
+  lastTriggerSource: ForwardTriggerSource;
+  actionLatencyMode: string;
+}
+
 export interface ForwardMarketBundle {
   fetchedAt: string;
   elapsedMs: number;
+  fetchMode?: ForwardFetchMode;
   quotes: Record<string, ForwardMarketQuote>;
+  venueQuotesBySym?: Record<string, ForwardSolVenuePrice[]>;
   candles1h: Record<string, ForwardCandle[]>;
   candles4h: Record<string, ForwardCandle[]>;
   solPricesByVenue: ForwardSolVenuePrice[];
@@ -104,16 +154,24 @@ export interface ForwardCandidateRuntime {
   tradesCount: number;
   winsCount: number;
   guardsTriggeredCount: number;
+  volScalar?: number;
+  kalmanVelocityPct?: number;
+  garchAnnVolPct?: number;
+  trailingStopActive?: boolean;
   lastUpdatedAt: string;
 }
 
 export type ForwardTradeAction =
   | "OPEN_LONG"
   | "CLOSE_LONG"
+  | "SCALE_IN"
+  | "TRAIL_STOP"
   | "OPEN_LP"
   | "ACCRUE_LP"
+  | "REBALANCE_LP"
   | "ARB_FILL"
   | "GUARD_BLOCK"
+  | "OUTLIER_REJECTED"
   | "VETO_HOLD"
   | "DESK_LOCKED";
 
@@ -196,5 +254,8 @@ export interface ForwardTestSessionState {
   vetoedGroups: VetoedGroupSpec[];
   equityCurve: ForwardTickPoint[];
   recentTrades: ForwardTradeRecord[];
+  onlineIndicators?: Record<string, OnlineAssetIndicators>;
+  lastCandleSyncAt?: string | null;
+  computeBudget?: ForwardComputeBudget;
   proofHash: string;
 }

@@ -1,13 +1,15 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Ban,
   CheckCircle2,
+  Cpu,
   Database,
   Lock,
   Play,
+  Radio,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
@@ -16,7 +18,7 @@ import {
 } from "lucide-react";
 import { useAppContext } from "@/components/AppContext";
 import { apiUrl } from "@/lib/api-client";
-import { applyBrowserLiveMtm } from "@/lib/forward-test/mtm";
+import { applyBrowserLiveMtm, detectUrgentActionTrigger } from "@/lib/forward-test/mtm";
 import type {
   ForwardTestSessionState,
   ForwardTickPoint,
@@ -184,6 +186,9 @@ export function ForwardTestSection({ liveTick }: { liveTick: LiveScreenerTick | 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<"TICK" | "SYNC" | "RESET" | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const [watchdogArmed, setWatchdogArmed] = useState(true);
+  const [lastUrgentNote, setLastUrgentNote] = useState<string>("Standing by (0 idle CF calls)");
+  const lastUrgentDispatchRef = useRef<number>(0);
 
   const syncFromEdge = useCallback(async () => {
     setBusy("SYNC");
@@ -313,6 +318,46 @@ export function ForwardTestSection({ liveTick }: { liveTick: LiveScreenerTick | 
     }
     return applyBrowserLiveMtm(session, liveTick?.quotesBySym ?? {});
   }, [session, liveTick]);
+
+  // 10s Browser Urgent Watchdog (0 CF calls on calm ticks; 45s cooldown on urgent dispatch)
+  useEffect(() => {
+    if (!watchdogArmed || !session || !liveTick || !token || busy !== null) return;
+    const trigger = detectUrgentActionTrigger(
+      session,
+      liveTick.quotesBySym,
+      liveTick.liveArbSpreadBps
+    );
+    if (!trigger.urgent || !trigger.reason) return;
+    const now = Date.now();
+    if (now - lastUrgentDispatchRef.current < 45_000) return;
+    lastUrgentDispatchRef.current = now;
+    setLastUrgentNote(`Triggered: ${trigger.reason}`);
+    setBusy("TICK");
+    (async () => {
+      try {
+        const r = await fetch(apiUrl("/api/forward-test/tick?urgent=1"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        const json = (await r.json()) as { session?: ForwardTestSessionState; error?: string };
+        if (r.ok && json.session) {
+          setSession(json.session);
+          setStateSource("neon-postgres");
+          setNotice({
+            tone: "ok",
+            text: `Urgent watchdog dispatched tick #${json.session.tickCount}: ${trigger.reason}`,
+          });
+        }
+      } catch {
+        // Non-blocking: 2m CF Cron remains active as backup
+      } finally {
+        setBusy(null);
+      }
+    })();
+  }, [watchdogArmed, session, liveTick, token, busy]);
 
   if (loading && !session) {
     return (
@@ -481,6 +526,84 @@ export function ForwardTestSection({ liveTick }: { liveTick: LiveScreenerTick | 
           <p className="mt-0.5 text-[11px]" style={{ color: "var(--ink-muted)" }}>
             Diblokir sampai lolos 14-30 hari forward-test OOS + izin eksplisit operator via Take Over.
           </p>
+        </div>
+      </div>
+
+      {/* 24/7 Cloudflare Edge <= 1% Compute & Zero-Lag Watchdog Strip */}
+      <div className="ledger-card p-4 font-mono">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b" style={{ borderColor: "var(--border-hairline)" }}>
+          <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider">
+            <Cpu className="h-3.5 w-3.5" style={{ color: "var(--data-cleared)" }} />
+            <span>24/7 Cloudflare Edge Autonomous Engine (Strict &lt;= 1.00% Daily Budget)</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWatchdogArmed((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[10px] font-bold"
+            style={{
+              borderColor: watchdogArmed ? "var(--data-cleared)" : "var(--border-strong)",
+              backgroundColor: watchdogArmed ? "var(--data-cleared-bg)" : "var(--bg-surface)",
+              color: watchdogArmed ? "var(--data-cleared)" : "var(--ink-muted)",
+            }}
+          >
+            <Radio className="h-3 w-3" />
+            <span>10s Urgent Watchdog: {watchdogArmed ? "AUTO-ARMED" : "PAUSED"}</span>
+          </button>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2.5 text-[11px] sm:grid-cols-3 lg:grid-cols-6">
+          <div className="ledger-sunken px-3 py-2">
+            <span className="block text-[9px]" style={{ color: "var(--ink-muted)" }}>CF CRON SCHEDULE</span>
+            <strong>{session.computeBudget?.cronSchedule ?? "*/2 * * * *"}</strong>
+            <span className="block text-[9px]" style={{ color: "var(--data-cleared)" }}>720/day (0.72%)</span>
+          </div>
+          <div className="ledger-sunken px-3 py-2">
+            <span className="block text-[9px]" style={{ color: "var(--ink-muted)" }}>DAILY CF QUOTA USED</span>
+            <strong
+              style={{
+                color:
+                  (session.computeBudget?.cfComputeUsagePct ?? 0) <= 1.0
+                    ? "var(--data-cleared)"
+                    : "var(--data-rejected)",
+              }}
+            >
+              {(session.computeBudget?.cfComputeUsagePct ?? 0).toFixed(4)}%
+            </strong>
+            <span className="block text-[9px]" style={{ color: "var(--ink-muted)" }}>
+              {session.computeBudget?.dailyWorkerCalls ?? 0} / 100,000 req
+            </span>
+          </div>
+          <div className="ledger-sunken px-3 py-2">
+            <span className="block text-[9px]" style={{ color: "var(--ink-muted)" }}>TICK CPU (AVG / LAST)</span>
+            <strong>
+              {(session.computeBudget?.avgTickCpuMs ?? 0).toFixed(2)}ms / {(session.computeBudget?.lastTickCpuMs ?? 0).toFixed(2)}ms
+            </strong>
+            <span className="block text-[9px]" style={{ color: "var(--ink-muted)" }}>
+              Max {(session.computeBudget?.maxTickCpuMs ?? 0).toFixed(2)}ms / 10ms cap
+            </span>
+          </div>
+          <div className="ledger-sunken px-3 py-2">
+            <span className="block text-[9px]" style={{ color: "var(--ink-muted)" }}>FAST O(1) / DEEP SYNC</span>
+            <strong>
+              {session.computeBudget?.fastPathTicks ?? 0} / {session.computeBudget?.deepSyncTicks ?? 0}
+            </strong>
+            <span className="block text-[9px]" style={{ color: "var(--data-telemetry)" }}>
+              Last: {session.computeBudget?.lastFetchMode ?? "DEEP_SYNC"}
+            </span>
+          </div>
+          <div className="ledger-sunken px-3 py-2">
+            <span className="block text-[9px]" style={{ color: "var(--ink-muted)" }}>KV WRITES / VERCEL</span>
+            <strong style={{ color: "var(--data-cleared)" }}>0 / 0.000s</strong>
+            <span className="block text-[9px]" style={{ color: "var(--ink-muted)" }}>
+              100% Neon persistence
+            </span>
+          </div>
+          <div className="ledger-sunken px-3 py-2">
+            <span className="block text-[9px]" style={{ color: "var(--ink-muted)" }}>WATCHDOG STATUS</span>
+            <strong className="block truncate text-[10px]">{lastUrgentNote}</strong>
+            <span className="block text-[9px]" style={{ color: "var(--ink-muted)" }}>
+              Trigger: {session.computeBudget?.lastTriggerSource ?? "LOCAL_DAEMON"}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -748,9 +871,25 @@ export function ForwardTestSection({ liveTick }: { liveTick: LiveScreenerTick | 
                       </div>
                     </td>
                     <td className="px-3 py-3">
-                      <div>{c.guardAction}</div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span>{c.guardAction}</span>
+                        {c.trailingStopActive && (
+                          <span
+                            className="rounded px-1 py-0.5 text-[9px] font-bold"
+                            style={{ backgroundColor: "var(--data-cleared-bg)", color: "var(--data-cleared)" }}
+                          >
+                            TRAIL
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[10px]" style={{ color: "var(--ink-muted)" }}>
                         {c.sixGateOutcome} · G:{c.guardsTriggeredCount}
+                        {typeof c.garchAnnVolPct === "number" && c.garchAnnVolPct > 0
+                          ? ` · Vol ${c.garchAnnVolPct.toFixed(0)}% (x${(c.volScalar ?? 1).toFixed(2)})`
+                          : ""}
+                        {typeof c.kalmanVelocityPct === "number"
+                          ? ` · Kv ${c.kalmanVelocityPct >= 0 ? "+" : ""}${c.kalmanVelocityPct.toFixed(3)}%`
+                          : ""}
                       </div>
                     </td>
                     <td className="px-4 py-3 text-center">

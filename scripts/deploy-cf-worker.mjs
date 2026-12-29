@@ -148,6 +148,18 @@ async function main() {
     body: JSON.stringify({ enabled: true }),
   });
 
+  // 6. Register single autonomous 24/7 Cron Trigger (*/2 * * * * = 720 ticks/24h = 0.72% of 100k quota)
+  await cfApi(`${baseUrl}/workers/scripts/${WORKER_NAME}/schedules`, {
+    method: "PUT",
+    headers: { ...authHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify([{ cron: "*/2 * * * *" }]),
+  });
+  const sched = await cfApi(`${baseUrl}/workers/scripts/${WORKER_NAME}/schedules`, {
+    headers: authHeaders,
+  });
+  const crons = (sched.result?.schedules || []).map((s) => s.cron).join(",");
+  console.log(`CRON_SCHEDULES=${crons}`);
+
   const sub = await cfApi(`${baseUrl}/workers/subdomain`, { headers: authHeaders });
   const workerUrl = `https://${WORKER_NAME}.${sub.result.subdomain}.workers.dev`;
   console.log(`WORKER_URL=${workerUrl}`);

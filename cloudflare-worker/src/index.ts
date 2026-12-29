@@ -49,9 +49,15 @@ import forwardTestData from "./forward-test-data.json";
 import {
   createInitialForwardSession,
   evaluateForwardTestTick,
+  needsDeepCandleSync,
+  shouldThrottleScheduledTick,
 } from "../../src/lib/forward-test/engine";
 import { fetchForwardMarketBundle } from "../../src/lib/forward-test/market-fetcher";
-import type { ForwardTestSessionState, ForwardTradeRecord } from "../../src/lib/forward-test/types";
+import type {
+  ForwardTestSessionState,
+  ForwardTradeRecord,
+  ForwardTriggerSource,
+} from "../../src/lib/forward-test/types";
 import type {
   Aperture500Report,
   Bot10YReport,
@@ -1798,71 +1804,22 @@ const worker = {
       if (path === "/api/forward-test/tick" && request.method === "POST") {
         const auth = await requireAuthSession(request, env);
         if (!auth) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
-        let prevSession: ForwardTestSessionState = forwardTestData as unknown as ForwardTestSessionState;
-        const sql = getSql(env);
-        const existingRows = (await sql`
-          SELECT state_json FROM vetodesk_forward_sessions WHERE id = 'demo-tier1-primary' LIMIT 1
-        `) as unknown as Array<{ state_json: ForwardTestSessionState }>;
-        if (existingRows.length > 0 && existingRows[0].state_json?.sessionId) {
-          prevSession = existingRows[0].state_json;
-        }
-        const bundle = await fetchForwardMarketBundle();
-        const { nextState, newTrades } = evaluateForwardTestTick(prevSession, bundle, Date.now());
-        await sql`
-          INSERT INTO vetodesk_forward_sessions (
-            id, mode, starting_capital_usd, equity_usd, realized_pnl_usd,
-            unrealized_pnl_usd, max_drawdown_pct, tick_count, desk_locked,
-            proof_hash, state_json, updated_at
-          )
-          VALUES (
-            'demo-tier1-primary', ${nextState.mode}, ${nextState.startingCapitalUsd},
-            ${nextState.equityUsd}, ${nextState.realizedPnlUsd}, ${nextState.unrealizedPnlUsd},
-            ${nextState.maxDrawdownPct}, ${nextState.tickCount}, ${nextState.deskLocked},
-            ${nextState.proofHash}, ${JSON.stringify(nextState)}::jsonb, NOW()
-          )
-          ON CONFLICT (id) DO UPDATE SET
-            equity_usd = EXCLUDED.equity_usd,
-            realized_pnl_usd = EXCLUDED.realized_pnl_usd,
-            unrealized_pnl_usd = EXCLUDED.unrealized_pnl_usd,
-            max_drawdown_pct = EXCLUDED.max_drawdown_pct,
-            tick_count = EXCLUDED.tick_count,
-            desk_locked = EXCLUDED.desk_locked,
-            proof_hash = EXCLUDED.proof_hash,
-            state_json = EXCLUDED.state_json,
-            updated_at = NOW()
-        `;
-        for (const t of newTrades) {
-          await sql`
-            INSERT INTO vetodesk_forward_trades (
-              id, session_id, candidate_id, symbol, action, side, price, exec_price,
-              size_usd, spread_bps, slippage_bps, fee_usd, pnl_usd, guard_action,
-              reason, trace_json, audit_hash
-            )
-            VALUES (
-              ${t.id}, 'demo-tier1-primary', ${t.candidateId}, ${t.symbol}, ${t.action}, ${t.side},
-              ${t.price}, ${t.execPrice}, ${t.sizeUsd}, ${t.spreadBps}, ${t.slippageBps},
-              ${t.feeUsd}, ${t.pnlUsd}, ${t.guardAction}, ${t.reason},
-              ${JSON.stringify(t.sixGateTrace)}::jsonb, ${t.auditHash}
-            )
-            ON CONFLICT (id) DO NOTHING
-          `;
-        }
-        await recordNeonAuditEvent(env, {
-          userId: auth.user.id,
-          eventType: "FORWARD_TEST_TICK",
-          actor: auth.user.username,
-          detail: `Edge tick #${nextState.tickCount}: equity=$${nextState.equityUsd.toFixed(2)}, realized=$${nextState.realizedPnlUsd.toFixed(2)}, newTrades=${newTrades.length}, sources=${nextState.activeSources.join(",")}.`,
-          metadata: {
-            tickCount: nextState.tickCount,
-            equityUsd: nextState.equityUsd,
-            proofHash: nextState.proofHash.slice(0, 16),
-          },
-        });
+        const isUrgent = url.searchParams.get("urgent") === "1";
+        const triggerSource: ForwardTriggerSource = isUrgent ? "BROWSER_URGENT" : "OPERATOR_MANUAL";
+        const result = await runEdgeForwardTick(
+          env,
+          triggerSource,
+          auth.user.id,
+          auth.user.username,
+          true
+        );
         return jsonResponse(
           {
-            session: nextState,
-            newTrades,
-            liveRefreshed: true,
+            session: result.session,
+            newTrades: result.newTrades,
+            throttled: result.throttled,
+            fetchMode: result.fetchMode,
+            liveRefreshed: !result.throttled,
             executionRuntime: "cloudflare-workers",
             cfColo,
             vercelCpuSeconds: 0,
@@ -2411,6 +2368,123 @@ const worker = {
       );
     }
   },
+
+  async scheduled(
+    _controller: { cron: string; scheduledTime: number },
+    env: Env,
+    ctx: { waitUntil: (promise: Promise<unknown>) => void }
+  ): Promise<void> {
+    ctx.waitUntil(
+      runEdgeForwardTick(env, "CF_CRON_2M", null, "CF_CRON_2M", false).catch(() => undefined)
+    );
+  },
 };
+
+async function runEdgeForwardTick(
+  env: Env,
+  triggerSource: ForwardTriggerSource,
+  actorId: string | null,
+  actorName: string,
+  urgentBypass: boolean
+): Promise<{
+  session: ForwardTestSessionState;
+  newTrades: ForwardTradeRecord[];
+  throttled: boolean;
+  fetchMode: "FAST_O1" | "DEEP_SYNC";
+}> {
+  const nowMs = Date.now();
+  let prevSession: ForwardTestSessionState = forwardTestData as unknown as ForwardTestSessionState;
+  const sql = getSql(env);
+  const existingRows = (await sql`
+    SELECT state_json FROM vetodesk_forward_sessions WHERE id = 'demo-tier1-primary' LIMIT 1
+  `) as unknown as Array<{ state_json: ForwardTestSessionState }>;
+  if (existingRows.length > 0 && existingRows[0].state_json?.sessionId) {
+    prevSession = existingRows[0].state_json;
+  }
+
+  if (!urgentBypass && shouldThrottleScheduledTick(prevSession, nowMs)) {
+    return {
+      session: prevSession,
+      newTrades: [],
+      throttled: true,
+      fetchMode: "FAST_O1",
+    };
+  }
+
+  const fetchMode: "FAST_O1" | "DEEP_SYNC" = needsDeepCandleSync(prevSession, nowMs)
+    ? "DEEP_SYNC"
+    : "FAST_O1";
+  const bundle = await fetchForwardMarketBundle({ mode: fetchMode });
+  const { nextState, newTrades } = evaluateForwardTestTick(
+    prevSession,
+    bundle,
+    nowMs,
+    triggerSource
+  );
+
+  await sql`
+    INSERT INTO vetodesk_forward_sessions (
+      id, mode, starting_capital_usd, equity_usd, realized_pnl_usd,
+      unrealized_pnl_usd, max_drawdown_pct, tick_count, desk_locked,
+      proof_hash, state_json, updated_at
+    )
+    VALUES (
+      'demo-tier1-primary', ${nextState.mode}, ${nextState.startingCapitalUsd},
+      ${nextState.equityUsd}, ${nextState.realizedPnlUsd}, ${nextState.unrealizedPnlUsd},
+      ${nextState.maxDrawdownPct}, ${nextState.tickCount}, ${nextState.deskLocked},
+      ${nextState.proofHash}, ${JSON.stringify(nextState)}::jsonb, NOW()
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      equity_usd = EXCLUDED.equity_usd,
+      realized_pnl_usd = EXCLUDED.realized_pnl_usd,
+      unrealized_pnl_usd = EXCLUDED.unrealized_pnl_usd,
+      max_drawdown_pct = EXCLUDED.max_drawdown_pct,
+      tick_count = EXCLUDED.tick_count,
+      desk_locked = EXCLUDED.desk_locked,
+      proof_hash = EXCLUDED.proof_hash,
+      state_json = EXCLUDED.state_json,
+      updated_at = NOW()
+  `;
+
+  for (const t of newTrades) {
+    await sql`
+      INSERT INTO vetodesk_forward_trades (
+        id, session_id, candidate_id, symbol, action, side, price, exec_price,
+        size_usd, spread_bps, slippage_bps, fee_usd, pnl_usd, guard_action,
+        reason, trace_json, audit_hash
+      )
+      VALUES (
+        ${t.id}, 'demo-tier1-primary', ${t.candidateId}, ${t.symbol}, ${t.action}, ${t.side},
+        ${t.price}, ${t.execPrice}, ${t.sizeUsd}, ${t.spreadBps}, ${t.slippageBps},
+        ${t.feeUsd}, ${t.pnlUsd}, ${t.guardAction}, ${t.reason},
+        ${JSON.stringify(t.sixGateTrace)}::jsonb, ${t.auditHash}
+      )
+      ON CONFLICT (id) DO NOTHING
+    `;
+  }
+
+  // Coalesce cron heartbeats (every 15 ticks = ~30m) while always logging trades or urgent/manual runs
+  const shouldAudit =
+    newTrades.length > 0 ||
+    triggerSource !== "CF_CRON_2M" ||
+    nextState.tickCount % 15 === 0;
+  if (shouldAudit) {
+    await recordNeonAuditEvent(env, {
+      userId: actorId,
+      eventType: triggerSource === "CF_CRON_2M" ? "FORWARD_TEST_CRON_TICK" : "FORWARD_TEST_TICK",
+      actor: actorName,
+      detail: `${triggerSource} [${fetchMode}] tick #${nextState.tickCount}: eq=$${nextState.equityUsd.toFixed(2)}, cpu=${nextState.computeBudget?.lastTickCpuMs ?? 0}ms, cf=${nextState.computeBudget?.cfComputeUsagePct ?? 0}%, newTrades=${newTrades.length}.`,
+      metadata: {
+        tickCount: nextState.tickCount,
+        equityUsd: nextState.equityUsd,
+        fetchMode,
+        triggerSource,
+        proofHash: nextState.proofHash.slice(0, 16),
+      },
+    });
+  }
+
+  return { session: nextState, newTrades, throttled: false, fetchMode };
+}
 
 export default worker;

@@ -1,12 +1,14 @@
 import type {
   ForwardCandle,
+  ForwardFetchMode,
   ForwardMarketBundle,
   ForwardMarketQuote,
   ForwardMeteoraPool,
   ForwardSolVenuePrice,
 } from "./types";
 
-const TIMEOUT_MS = 6500;
+const FAST_TIMEOUT_MS = 4500;
+const DEEP_TIMEOUT_MS = 6500;
 const CORE_SPOT_SYMS = ["BTC", "ETH", "SOL", "DOGE"] as const;
 
 function roundN(v: number, digits = 6): number {
@@ -18,7 +20,7 @@ function roundN(v: number, digits = 6): number {
 async function fetchJsonTimed(
   url: string,
   init?: RequestInit,
-  timeoutMs = TIMEOUT_MS
+  timeoutMs = DEEP_TIMEOUT_MS
 ): Promise<{ data: unknown; latencyMs: number }> {
   const t0 = Date.now();
   const res = await fetch(url, {
@@ -68,73 +70,45 @@ function parseCoinbaseCandles(rawRows: unknown): ForwardCandle[] {
   return parsed.slice(-65);
 }
 
+function pushVenueQuote(
+  map: Record<string, ForwardSolVenuePrice[]>,
+  sym: string,
+  venue: string,
+  price: number
+) {
+  if (!(price > 0) || !Number.isFinite(price)) return;
+  if (!map[sym]) map[sym] = [];
+  if (map[sym].some((x) => x.venue === venue)) return;
+  map[sym].push({ venue, price });
+}
+
 /**
- * Multi-venue live market bundle fetcher.
- * Works identically in Node.js (tsx) and Cloudflare Workers with zero node:* imports.
- * Never depends solely on geo-restricted Binance endpoints.
+ * Two-tier multi-venue live market bundle fetcher (Node.js + Cloudflare Workers compatible):
+ * - FAST_O1: 4 ultra-lightweight parallel quote endpoints (Hyperliquid, Kraken, Jupiter, Meteora DLMM).
+ *            Zero candle downloads -> minimal subrequests and < 1 ms CPU on Cloudflare Edge.
+ * - DEEP_SYNC: Fast endpoints plus OKX spot tickers and 1H/4H candles (with Coinbase fallback).
  */
-export async function fetchForwardMarketBundle(): Promise<ForwardMarketBundle> {
+export async function fetchForwardMarketBundle(options?: {
+  mode?: ForwardFetchMode;
+}): Promise<ForwardMarketBundle> {
+  const mode: ForwardFetchMode = options?.mode ?? "DEEP_SYNC";
+  const timeoutMs = mode === "FAST_O1" ? FAST_TIMEOUT_MS : DEEP_TIMEOUT_MS;
   const t0 = Date.now();
   const quotes: Record<string, ForwardMarketQuote> = {};
+  const venueQuotesBySym: Record<string, ForwardSolVenuePrice[]> = {};
   const candles1h: Record<string, ForwardCandle[]> = {};
   const candles4h: Record<string, ForwardCandle[]> = {};
   const solPricesByVenue: ForwardSolVenuePrice[] = [];
   const activeSourceSet = new Set<string>();
   let meteoraPool: ForwardMeteoraPool | null = null;
 
-  await Promise.allSettled([
-    // 1. OKX Spot Tickers + 1H/4H Candles (BTC, ETH, SOL, DOGE)
-    ...CORE_SPOT_SYMS.map(async (sym) => {
-      const instId = `${sym}-USDT`;
-      const [tk, c1, c4] = await Promise.allSettled([
-        fetchJsonTimed(`https://www.okx.com/api/v5/market/ticker?instId=${instId}`),
-        fetchJsonTimed(`https://www.okx.com/api/v5/market/candles?instId=${instId}&bar=1H&limit=65`),
-        fetchJsonTimed(`https://www.okx.com/api/v5/market/candles?instId=${instId}&bar=4H&limit=65`),
-      ]);
-
-      if (tk.status === "fulfilled") {
-        const rows = (tk.value.data as { data?: Array<Record<string, string>> })?.data;
-        const row = rows?.[0];
-        if (row) {
-          const bid = Number(row.bidPx || 0);
-          const ask = Number(row.askPx || 0);
-          const last = Number(row.last || 0);
-          const mid = bid > 0 && ask > 0 ? (bid + ask) / 2 : last;
-          if (mid > 0) {
-            const effBid = bid > 0 ? bid : mid * 0.9998;
-            const effAsk = ask > 0 ? ask : mid * 1.0002;
-            const spreadBps = roundN(((effAsk - effBid) / mid) * 10_000, 2);
-            quotes[sym] = {
-              sym,
-              price: roundN(mid, sym === "DOGE" ? 6 : 4),
-              bid: roundN(effBid, sym === "DOGE" ? 6 : 4),
-              ask: roundN(effAsk, sym === "DOGE" ? 6 : 4),
-              spreadBps: Math.max(0.2, spreadBps),
-              venue: "okx",
-              latencyMs: tk.value.latencyMs,
-            };
-            activeSourceSet.add("OKX");
-            if (sym === "SOL") {
-              solPricesByVenue.push({ venue: "OKX", price: roundN(mid, 4) });
-            }
-          }
-        }
-      }
-
-      if (c1.status === "fulfilled") {
-        const parsed = parseOkxCandles((c1.value.data as { data?: unknown })?.data);
-        if (parsed.length >= 25) candles1h[sym] = parsed;
-      }
-      if (c4.status === "fulfilled") {
-        const parsed = parseOkxCandles((c4.value.data as { data?: unknown })?.data);
-        if (parsed.length >= 25) candles4h[sym] = parsed;
-      }
-    }),
-
-    // 2. Kraken Public Ticker (USDC peg + backup BTC/ETH/SOL quotes)
+  const fastTasks: Promise<void>[] = [
+    // 1. Kraken Public Ticker (USDC peg + BTC/ETH/SOL real bid/ask)
     (async () => {
       const { data, latencyMs } = await fetchJsonTimed(
-        "https://api.kraken.com/0/public/Ticker?pair=USDCUSD,USDTUSD,XBTUSD,ETHUSD,SOLUSD"
+        "https://api.kraken.com/0/public/Ticker?pair=USDCUSD,USDTUSD,XBTUSD,ETHUSD,SOLUSD",
+        undefined,
+        timeoutMs
       );
       const res = (data as { result?: Record<string, { b?: string[]; a?: string[]; c?: string[] }> })?.result || {};
       const map: Array<[string[], string, number]> = [
@@ -156,10 +130,12 @@ export async function fetchForwardMarketBundle(): Promise<ForwardMarketBundle> {
         const effBid = bid > 0 ? bid : mid * 0.9999;
         const effAsk = ask > 0 ? ask : mid * 1.0001;
         const spreadBps = Math.max(0.2, roundN(((effAsk - effBid) / mid) * 10_000, 2));
+        const px = roundN(mid, dec);
+        pushVenueQuote(venueQuotesBySym, sym, "kraken", px);
         if (!quotes[sym] || sym === "USDC" || sym === "USDT") {
           quotes[sym] = {
             sym,
-            price: roundN(mid, dec),
+            price: px,
             bid: roundN(effBid, dec),
             ask: roundN(effAsk, dec),
             spreadBps,
@@ -168,31 +144,37 @@ export async function fetchForwardMarketBundle(): Promise<ForwardMarketBundle> {
           };
         }
         if (sym === "SOL") {
-          solPricesByVenue.push({ venue: "Kraken", price: roundN(mid, 4) });
+          solPricesByVenue.push({ venue: "Kraken", price: px });
         }
         ok++;
       }
       if (ok > 0) activeSourceSet.add("Kraken");
     })(),
 
-    // 3. Hyperliquid allMids (backup quotes + SOL cross-venue price)
+    // 2. Hyperliquid allMids (single POST covers BTC, ETH, SOL, DOGE)
     (async () => {
-      const { data, latencyMs } = await fetchJsonTimed("https://api.hyperliquid.xyz/info", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "allMids" }),
-      });
+      const { data, latencyMs } = await fetchJsonTimed(
+        "https://api.hyperliquid.xyz/info",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ type: "allMids" }),
+        },
+        timeoutMs
+      );
       const mids = data as Record<string, string>;
       if (!mids || typeof mids !== "object") return;
       let ok = 0;
       for (const sym of CORE_SPOT_SYMS) {
-        const px = Number(mids[sym]);
-        if (!Number.isFinite(px) || px <= 0) continue;
+        const pxRaw = Number(mids[sym]);
+        if (!Number.isFinite(pxRaw) || pxRaw <= 0) continue;
+        const px = roundN(pxRaw, sym === "DOGE" ? 6 : 4);
+        pushVenueQuote(venueQuotesBySym, sym, "hyperliquid", px);
         if (!quotes[sym]) {
           const halfSpread = sym === "DOGE" ? 0.0005 : 0.0002;
           quotes[sym] = {
             sym,
-            price: roundN(px, sym === "DOGE" ? 6 : 4),
+            price: px,
             bid: roundN(px * (1 - halfSpread), sym === "DOGE" ? 6 : 4),
             ask: roundN(px * (1 + halfSpread), sym === "DOGE" ? 6 : 4),
             spreadBps: roundN(halfSpread * 2 * 10_000, 2),
@@ -201,27 +183,31 @@ export async function fetchForwardMarketBundle(): Promise<ForwardMarketBundle> {
           };
         }
         if (sym === "SOL") {
-          solPricesByVenue.push({ venue: "Hyperliquid", price: roundN(px, 4) });
+          solPricesByVenue.push({ venue: "Hyperliquid", price: px });
         }
         ok++;
       }
       if (ok > 0) activeSourceSet.add("Hyperliquid");
     })(),
 
-    // 4. Jupiter v1 Quote (SOL -> USDC)
+    // 3. Jupiter v1 Quote (SOL -> USDC)
     (async () => {
       const { data, latencyMs } = await fetchJsonTimed(
-        "https://lite-api.jup.ag/swap/v1/quote?inputMint=So11111111111111111111111111111111111111112&outputMint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=1000000000&slippageBps=50"
+        "https://lite-api.jup.ag/swap/v1/quote?inputMint=So11111111111111111111111111111111111111112&outputMint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=1000000000&slippageBps=50",
+        undefined,
+        timeoutMs
       );
       const q = data as { outAmount?: string; priceImpactPct?: string };
-      const solPx = Number(q?.outAmount || 0) / 1e6;
-      if (Number.isFinite(solPx) && solPx > 0) {
-        solPricesByVenue.push({ venue: "Jupiter", price: roundN(solPx, 4) });
+      const solPxRaw = Number(q?.outAmount || 0) / 1e6;
+      if (Number.isFinite(solPxRaw) && solPxRaw > 0) {
+        const solPx = roundN(solPxRaw, 4);
+        pushVenueQuote(venueQuotesBySym, "SOL", "jupiter", solPx);
+        solPricesByVenue.push({ venue: "Jupiter", price: solPx });
         if (!quotes.SOL) {
           const impBps = Math.max(1, roundN(Number(q?.priceImpactPct || 0) * 10_000, 2));
           quotes.SOL = {
             sym: "SOL",
-            price: roundN(solPx, 4),
+            price: solPx,
             bid: roundN(solPx * (1 - impBps / 20_000), 4),
             ask: roundN(solPx * (1 + impBps / 20_000), 4),
             spreadBps: impBps,
@@ -233,10 +219,12 @@ export async function fetchForwardMarketBundle(): Promise<ForwardMarketBundle> {
       }
     })(),
 
-    // 5. Meteora DLMM SOL-USDC live pool telemetry
+    // 4. Meteora DLMM SOL-USDC live pool telemetry
     (async () => {
       const { data } = await fetchJsonTimed(
-        "https://dlmm.datapi.meteora.ag/pools?page=1&page_size=1&query=SOL-USDC"
+        "https://dlmm.datapi.meteora.ag/pools?page=1&page_size=1&query=SOL-USDC",
+        undefined,
+        timeoutMs
       );
       const list = (data as { data?: Array<Record<string, unknown>> })?.data;
       const p = list?.[0];
@@ -254,38 +242,97 @@ export async function fetchForwardMarketBundle(): Promise<ForwardMarketBundle> {
         feeBps: roundN(Number(cfg.base_fee_pct || 0) * 100, 2),
       };
       if (price > 0) {
+        pushVenueQuote(venueQuotesBySym, "SOL", "meteora", price);
         solPricesByVenue.push({ venue: "Meteora DLMM", price });
       }
       activeSourceSet.add("Meteora DLMM");
     })(),
-  ]);
+  ];
 
-  // 6. Coinbase Exchange candle fallback for any missing 1h / 4h series
-  const missingCandles: Array<{ sym: string; tf: "1h" | "4h"; gran: number }> = [];
-  for (const sym of CORE_SPOT_SYMS) {
-    if (!candles1h[sym] || candles1h[sym].length < 25) {
-      missingCandles.push({ sym, tf: "1h", gran: 3600 });
-    }
-    if (!candles4h[sym] || candles4h[sym].length < 25) {
-      missingCandles.push({ sym, tf: "4h", gran: 14400 });
-    }
-  }
+  const deepTasks: Promise<void>[] =
+    mode === "DEEP_SYNC"
+      ? CORE_SPOT_SYMS.map(async (sym) => {
+          const instId = `${sym}-USDT`;
+          const [tk, c1, c4] = await Promise.allSettled([
+            fetchJsonTimed(`https://www.okx.com/api/v5/market/ticker?instId=${instId}`, undefined, timeoutMs),
+            fetchJsonTimed(`https://www.okx.com/api/v5/market/candles?instId=${instId}&bar=1H&limit=65`, undefined, timeoutMs),
+            fetchJsonTimed(`https://www.okx.com/api/v5/market/candles?instId=${instId}&bar=4H&limit=65`, undefined, timeoutMs),
+          ]);
 
-  if (missingCandles.length > 0) {
-    await Promise.allSettled(
-      missingCandles.map(async ({ sym, tf, gran }) => {
-        const { data } = await fetchJsonTimed(
-          `https://api.exchange.coinbase.com/products/${sym}-USD/candles?granularity=${gran}`,
-          { headers: { "User-Agent": "VetoDeskForwardTest/1.0" } }
-        );
-        const parsed = parseCoinbaseCandles(data);
-        if (parsed.length >= 25) {
-          if (tf === "1h") candles1h[sym] = parsed;
-          else candles4h[sym] = parsed;
-          activeSourceSet.add("Coinbase");
-        }
-      })
-    );
+          if (tk.status === "fulfilled") {
+            const rows = (tk.value.data as { data?: Array<Record<string, string>> })?.data;
+            const row = rows?.[0];
+            if (row) {
+              const bid = Number(row.bidPx || 0);
+              const ask = Number(row.askPx || 0);
+              const last = Number(row.last || 0);
+              const mid = bid > 0 && ask > 0 ? (bid + ask) / 2 : last;
+              if (mid > 0) {
+                const dec = sym === "DOGE" ? 6 : 4;
+                const effBid = bid > 0 ? bid : mid * 0.9998;
+                const effAsk = ask > 0 ? ask : mid * 1.0002;
+                const spreadBps = roundN(((effAsk - effBid) / mid) * 10_000, 2);
+                const px = roundN(mid, dec);
+                pushVenueQuote(venueQuotesBySym, sym, "okx", px);
+                quotes[sym] = {
+                  sym,
+                  price: px,
+                  bid: roundN(effBid, dec),
+                  ask: roundN(effAsk, dec),
+                  spreadBps: Math.max(0.2, spreadBps),
+                  venue: "okx",
+                  latencyMs: tk.value.latencyMs,
+                };
+                activeSourceSet.add("OKX");
+                if (sym === "SOL") {
+                  solPricesByVenue.push({ venue: "OKX", price: px });
+                }
+              }
+            }
+          }
+
+          if (c1.status === "fulfilled") {
+            const parsed = parseOkxCandles((c1.value.data as { data?: unknown })?.data);
+            if (parsed.length >= 25) candles1h[sym] = parsed;
+          }
+          if (c4.status === "fulfilled") {
+            const parsed = parseOkxCandles((c4.value.data as { data?: unknown })?.data);
+            if (parsed.length >= 25) candles4h[sym] = parsed;
+          }
+        })
+      : [];
+
+  await Promise.allSettled([...fastTasks, ...deepTasks]);
+
+  // Coinbase Exchange candle fallback ONLY during DEEP_SYNC
+  if (mode === "DEEP_SYNC") {
+    const missingCandles: Array<{ sym: string; tf: "1h" | "4h"; gran: number }> = [];
+    for (const sym of CORE_SPOT_SYMS) {
+      if (!candles1h[sym] || candles1h[sym].length < 25) {
+        missingCandles.push({ sym, tf: "1h", gran: 3600 });
+      }
+      if (!candles4h[sym] || candles4h[sym].length < 25) {
+        missingCandles.push({ sym, tf: "4h", gran: 14400 });
+      }
+    }
+
+    if (missingCandles.length > 0) {
+      await Promise.allSettled(
+        missingCandles.map(async ({ sym, tf, gran }) => {
+          const { data } = await fetchJsonTimed(
+            `https://api.exchange.coinbase.com/products/${sym}-USD/candles?granularity=${gran}`,
+            { headers: { "User-Agent": "VetoDeskForwardTest/1.0" } },
+            timeoutMs
+          );
+          const parsed = parseCoinbaseCandles(data);
+          if (parsed.length >= 25) {
+            if (tf === "1h") candles1h[sym] = parsed;
+            else candles4h[sym] = parsed;
+            activeSourceSet.add("Coinbase");
+          }
+        })
+      );
+    }
   }
 
   // Deduplicate venue names for clean arb comparison
@@ -312,7 +359,9 @@ export async function fetchForwardMarketBundle(): Promise<ForwardMarketBundle> {
   return {
     fetchedAt: new Date().toISOString(),
     elapsedMs: Date.now() - t0,
+    fetchMode: mode,
     quotes,
+    venueQuotesBySym,
     candles1h,
     candles4h,
     solPricesByVenue: uniqueSolPrices,
