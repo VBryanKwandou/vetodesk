@@ -118,6 +118,47 @@ async function main() {
   `;
   await sql`CREATE INDEX IF NOT EXISTS idx_vetodesk_audit_created ON vetodesk_audit_events(created_at DESC)`;
 
+  await sql`
+    CREATE TABLE IF NOT EXISTS vetodesk_forward_sessions (
+      id TEXT PRIMARY KEY,
+      mode TEXT NOT NULL,
+      starting_capital_usd DOUBLE PRECISION NOT NULL,
+      equity_usd DOUBLE PRECISION NOT NULL,
+      realized_pnl_usd DOUBLE PRECISION NOT NULL,
+      unrealized_pnl_usd DOUBLE PRECISION NOT NULL,
+      max_drawdown_pct DOUBLE PRECISION NOT NULL,
+      tick_count INTEGER NOT NULL DEFAULT 0,
+      desk_locked BOOLEAN NOT NULL DEFAULT FALSE,
+      proof_hash TEXT NOT NULL,
+      state_json JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS vetodesk_forward_trades (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      candidate_id TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      action TEXT NOT NULL,
+      side TEXT NOT NULL,
+      price DOUBLE PRECISION NOT NULL,
+      exec_price DOUBLE PRECISION NOT NULL,
+      size_usd DOUBLE PRECISION NOT NULL,
+      spread_bps DOUBLE PRECISION NOT NULL,
+      slippage_bps DOUBLE PRECISION NOT NULL,
+      fee_usd DOUBLE PRECISION NOT NULL,
+      pnl_usd DOUBLE PRECISION NOT NULL,
+      guard_action TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      trace_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+      audit_hash TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`CREATE INDEX IF NOT EXISTS idx_vetodesk_fwd_trades_session ON vetodesk_forward_trades(session_id, created_at DESC)`;
+
   // 2. Upsert operator user ONLY when supplied via environment variables (no hardcoded passwords)
   const seedUser = (process.env.SEED_OPERATOR_USERNAME || "").trim();
   const seedPass = process.env.SEED_OPERATOR_PASSWORD || "";
@@ -225,12 +266,14 @@ async function main() {
 
   // 4. Print table row counts (no sensitive values)
   const dbInfo = await sql`SELECT current_database() AS db_name, NOW() AS server_time`;
-  const [uCnt, sCnt, bCnt, botCnt, aCnt] = await Promise.all([
+  const [uCnt, sCnt, bCnt, botCnt, aCnt, fsCnt, ftCnt] = await Promise.all([
     sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_users`,
     sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_sessions`,
     sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_exchange_bindings`,
     sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_bot_deployments`,
     sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_audit_events`,
+    sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_forward_sessions`,
+    sql`SELECT COUNT(*)::int AS cnt FROM vetodesk_forward_trades`,
   ]);
 
   console.log(
@@ -245,6 +288,8 @@ async function main() {
           vetodesk_exchange_bindings: bCnt[0].cnt,
           vetodesk_bot_deployments: botCnt[0].cnt,
           vetodesk_audit_events: aCnt[0].cnt,
+          vetodesk_forward_sessions: fsCnt[0].cnt,
+          vetodesk_forward_trades: ftCnt[0].cnt,
         },
       },
       null,

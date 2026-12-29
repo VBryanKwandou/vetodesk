@@ -9,6 +9,7 @@ const FILES = [
   "aperture-500-data.json",
   "venue-trial-data.json",
   "mtf-stress-data.json",
+  "forward-test-data.json",
 ];
 
 fs.mkdirSync(OUT_DIR, { recursive: true });

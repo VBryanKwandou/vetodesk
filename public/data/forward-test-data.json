@@ -1,0 +1,480 @@
+{
+  "sessionId": "demo-tier1-primary",
+  "mode": "DEMO_PAPER_LIVE_MARKET",
+  "realMoneyAtRiskUsd": 0,
+  "exchangeLoginRequired": false,
+  "startingCapitalUsd": 100000,
+  "equityUsd": 99997.55,
+  "peakEquityUsd": 100000,
+  "realizedPnlUsd": -1.29,
+  "unrealizedPnlUsd": -1.16,
+  "maxDrawdownPct": 0,
+  "dailyPnlPct": 0,
+  "openExposureUsd": 9500,
+  "openExposurePct": 9.5,
+  "deskLocked": false,
+  "lockReason": null,
+  "tickCount": 3,
+  "startedAt": "2026-12-29T05:25:10.738Z",
+  "lastTickAt": "2026-12-29T05:25:34.815Z",
+  "macroNews": {
+    "active": false,
+    "phase": "NORMAL",
+    "eventType": null,
+    "spreadMultiplier": 1,
+    "eventIsoDate": null,
+    "nextEventType": "NFP",
+    "nextEventIsoDate": "2027-01-01T13:30:00.000Z"
+  },
+  "activeSources": [
+    "Jupiter",
+    "Hyperliquid",
+    "OKX",
+    "Meteora DLMM",
+    "Kraken"
+  ],
+  "solArbSnapshot": {
+    "venuesCompared": 5,
+    "rawSolArbBps": 11.63,
+    "estimatedCostBps": 9.41,
+    "netArbBps": 2.22,
+    "arbBuyVenue": "Kraken",
+    "arbSellVenue": "OKX",
+    "actionable": true,
+    "solPricesByVenue": [
+      {
+        "venue": "Jupiter",
+        "price": 60.2049
+      },
+      {
+        "venue": "Hyperliquid",
+        "price": 60.2455
+      },
+      {
+        "venue": "Meteora DLMM",
+        "price": 60.1954
+      },
+      {
+        "venue": "OKX",
+        "price": 60.265
+      },
+      {
+        "venue": "Kraken",
+        "price": 60.195
+      }
+    ]
+  },
+  "meteoraSnapshot": {
+    "address": "HTvjzsfX3yU6BUodCjZ5vZkUrAxMDTrBs3CJaq43ashR",
+    "pair": "SOL-USDC",
+    "price": 60.1954,
+    "tvlUsd": 209013.46,
+    "volume24hUsd": 9974506.16,
+    "aprPct": 59.91,
+    "feeBps": 1
+  },
+  "candidates": [
+    {
+      "spec": {
+        "id": "FT-01",
+        "name": "10Y Multi-Asset Ensemble (1x Spot)",
+        "method": "ENSEMBLE_1X_SPOT",
+        "symbols": [
+          "BTC",
+          "ETH",
+          "SOL",
+          "DOGE",
+          "USDC"
+        ],
+        "timeframe": "1d",
+        "allocatedUsd": 30000,
+        "maxDrawdownCapPct": 8,
+        "backtestReturnPct": 91.14,
+        "backtestMaxDdPct": 5.38,
+        "backtestSharpe": 1.46,
+        "description": "Composite BTC/ETH/SOL momentum and volatility-parity sleeve. Holds conservative 1x BTC spot only when composite trend is positive and crash/news shields are clear."
+      },
+      "status": "ACTIVE",
+      "lastPrice": 49170.05,
+      "lastSpreadBps": 0.2,
+      "signal": "HOLD_LONG",
+      "regime": "BULL_COMPOSITE",
+      "guardAction": "NONE",
+      "sixGateOutcome": "POSITION_OPEN",
+      "position": {
+        "candidateId": "FT-01",
+        "symbol": "BTC",
+        "direction": "LONG",
+        "units": 0.09144078,
+        "entryPrice": 49182.650207,
+        "markPrice": 49170.05,
+        "sizeUsd": 4500,
+        "stopPrice": 47492.595714,
+        "takeProfitPrice": 52506.058571,
+        "openedAt": "2026-12-29T05:25:11.192Z",
+        "unrealizedPnlUsd": -1.16,
+        "accruedLpFeesUsd": 0
+      },
+      "realizedPnlUsd": -2.7,
+      "unrealizedPnlUsd": -1.16,
+      "tradesCount": 1,
+      "winsCount": 0,
+      "guardsTriggeredCount": 0,
+      "lastUpdatedAt": "2026-12-29T05:25:34.815Z"
+    },
+    {
+      "spec": {
+        "id": "FT-02",
+        "name": "USDC Depeg Mean-Reversion (OU)",
+        "method": "OU_STABLE_DEPEG",
+        "symbols": [
+          "USDC"
+        ],
+        "timeframe": "1h/4h",
+        "allocatedUsd": 20000,
+        "maxDrawdownCapPct": 5,
+        "backtestReturnPct": 20.3,
+        "backtestMaxDdPct": 3.21,
+        "backtestSharpe": 0.8,
+        "description": "Ornstein-Uhlenbeck peg arbitrage specialist monitoring live Kraken USDC/USD. Enters only at <= $0.9975 depeg discount and exits >= $0.9996."
+      },
+      "status": "ACTIVE",
+      "lastPrice": 0.99975,
+      "lastSpreadBps": 1,
+      "signal": "WATCHING_PEG",
+      "regime": "PEG_STABLE",
+      "guardAction": "NONE",
+      "sixGateOutcome": "NO_TRADE_VALID",
+      "position": null,
+      "realizedPnlUsd": 0,
+      "unrealizedPnlUsd": 0,
+      "tradesCount": 0,
+      "winsCount": 0,
+      "guardsTriggeredCount": 0,
+      "lastUpdatedAt": "2026-12-29T05:25:34.815Z"
+    },
+    {
+      "spec": {
+        "id": "FT-03",
+        "name": "BTC/ETH/SOL Regime-Adaptive Trend + Guards",
+        "method": "REGIME_TREND_GUARDED",
+        "symbols": [
+          "BTC",
+          "ETH",
+          "SOL"
+        ],
+        "timeframe": "1h/4h",
+        "allocatedUsd": 25000,
+        "maxDrawdownCapPct": 12,
+        "backtestReturnPct": 488.57,
+        "backtestMaxDdPct": 30.86,
+        "backtestSharpe": 0.81,
+        "description": "Selects strongest positive-trend major (EMA20 > EMA50) with ATR stops, liquidity-sweep protection, squeeze blocker, and 8x news-shock spread shield."
+      },
+      "status": "ACTIVE",
+      "lastPrice": 49170.05,
+      "lastSpreadBps": 0.2,
+      "signal": "WATCHING_FLAT",
+      "regime": "RANGE_CHOP",
+      "guardAction": "NONE",
+      "sixGateOutcome": "NO_TRADE_VALID",
+      "position": null,
+      "realizedPnlUsd": 0,
+      "unrealizedPnlUsd": 0,
+      "tradesCount": 0,
+      "winsCount": 0,
+      "guardsTriggeredCount": 0,
+      "lastUpdatedAt": "2026-12-29T05:25:34.815Z"
+    },
+    {
+      "spec": {
+        "id": "FT-04",
+        "name": "DOGE Guarded Trend + Pump-Dump Kill-Switch",
+        "method": "MICIN_GUARDED_TREND",
+        "symbols": [
+          "DOGE"
+        ],
+        "timeframe": "4h",
+        "allocatedUsd": 10000,
+        "maxDrawdownCapPct": 10,
+        "backtestReturnPct": 104.38,
+        "backtestMaxDdPct": 14.55,
+        "backtestSharpe": 0.79,
+        "description": "Strict 4h momentum sleeve with micin pump-dump kill-switch (exits/blocks on -15% bar drop or >= 200 bps spread). Max 1x clip $2,000."
+      },
+      "status": "ACTIVE",
+      "lastPrice": 0.047735,
+      "lastSpreadBps": 2.09,
+      "signal": "WATCHING_FLAT",
+      "regime": "MEME_DOWNTREND",
+      "guardAction": "NONE",
+      "sixGateOutcome": "NO_TRADE_VALID",
+      "position": null,
+      "realizedPnlUsd": 0,
+      "unrealizedPnlUsd": 0,
+      "tradesCount": 0,
+      "winsCount": 0,
+      "guardsTriggeredCount": 0,
+      "lastUpdatedAt": "2026-12-29T05:25:34.815Z"
+    },
+    {
+      "spec": {
+        "id": "FT-05",
+        "name": "Meteora DLMM LP & SOL CEX-DEX Spread Arb",
+        "method": "DLMM_LP_AND_ARB",
+        "symbols": [
+          "SOL",
+          "USDC"
+        ],
+        "timeframe": "1m..15m",
+        "allocatedUsd": 15000,
+        "maxDrawdownCapPct": 6,
+        "backtestReturnPct": 57.46,
+        "backtestMaxDdPct": 6.8,
+        "backtestSharpe": 2.12,
+        "description": "Dual Solana execution sleeve: tracks $5,000 paper Meteora SOL-USDC DLMM fee accrual minus IL and logs cross-venue SOL arbitrage fills when net spread > 0 bps."
+      },
+      "status": "ACTIVE",
+      "lastPrice": 60.1954,
+      "lastSpreadBps": 1,
+      "signal": "LP+ARB_2.22bps",
+      "regime": "DLMM_59.9%_APR",
+      "guardAction": "NONE",
+      "sixGateOutcome": "ARB_PAPER_FILL",
+      "position": {
+        "candidateId": "FT-05",
+        "symbol": "SOL/USDC",
+        "direction": "LP_ACTIVE",
+        "units": 41.531413,
+        "entryPrice": 60.1954,
+        "markPrice": 60.1954,
+        "sizeUsd": 5000,
+        "stopPrice": 48.1563,
+        "takeProfitPrice": 75.2442,
+        "openedAt": "2026-12-29T05:25:11.192Z",
+        "unrealizedPnlUsd": 0,
+        "accruedLpFeesUsd": 0.0014
+      },
+      "realizedPnlUsd": 1.41,
+      "unrealizedPnlUsd": 0,
+      "tradesCount": 4,
+      "winsCount": 3,
+      "guardsTriggeredCount": 0,
+      "lastUpdatedAt": "2026-12-29T05:25:34.815Z"
+    }
+  ],
+  "vetoedGroups": [
+    {
+      "id": "VETO-01",
+      "name": "Pure Trend Scalping BTCUSDT (1m / 5m / 15m)",
+      "symbols": [
+        "BTC"
+      ],
+      "timeframe": "1m/5m/15m",
+      "allocatedUsd": 0,
+      "status": "VETOED_BLOCKED",
+      "backtestEvidence": "9.29Y BTCUSDT: 1m -19.51% (SR -0.33), 5m -15.94% (SR -0.73), 15m -8.79% (SR -0.12) due to fee and slippage churn.",
+      "requiredRedesign": "Replace pure trend-following scalping with passive maker rebate, orderbook imbalance, or CEX-DEX spread capture."
+    },
+    {
+      "id": "VETO-02",
+      "name": "EURUSDT Forex on Crypto Trend Logic (1h / 4h)",
+      "symbols": [
+        "EURUSDT"
+      ],
+      "timeframe": "1h/4h",
+      "allocatedUsd": 0,
+      "status": "VETOED_BLOCKED",
+      "backtestEvidence": "6.91Y EURUSDT: 1h -43.47% (SR -3.31), 4h -27.04% (SR -0.97). Crypto momentum parameters destroy range-bound FX.",
+      "requiredRedesign": "Implement dedicated Ornstein-Uhlenbeck mean-reversion and interest-rate carry module with ECB session filters."
+    },
+    {
+      "id": "VETO-03",
+      "name": "PEPEUSDT 1d & Unguarded 3x+ Leverage Grid/Martingale",
+      "symbols": [
+        "PEPE",
+        "SYN-PERP"
+      ],
+      "timeframe": "1d / perp",
+      "allocatedUsd": 0,
+      "status": "VETOED_BLOCKED",
+      "backtestEvidence": "PEPE 1d -13.86% (SR -0.39); unguarded 3x squeeze stress test SQUEEZE-SYN-LONG -70.21% (BTC 3x DD -55.92%).",
+      "requiredRedesign": "Enforce 1x cap or strict funding/liquidation kill-switch before any perp or long-horizon memecoin promotion."
+    }
+  ],
+  "equityCurve": [
+    {
+      "ts": "2026-12-29T05:25:10.738Z",
+      "equityUsd": 100000,
+      "realizedPnlUsd": 0,
+      "unrealizedPnlUsd": 0,
+      "drawdownPct": 0,
+      "openExposurePct": 0,
+      "btcPrice": 0,
+      "solPrice": 0
+    },
+    {
+      "ts": "2026-12-29T05:25:11.192Z",
+      "equityUsd": 99997.36,
+      "realizedPnlUsd": -2.64,
+      "unrealizedPnlUsd": 0,
+      "drawdownPct": 0,
+      "openExposurePct": 9.5,
+      "btcPrice": 49163.75,
+      "solPrice": 60.255
+    },
+    {
+      "ts": "2026-12-29T05:25:23.201Z",
+      "equityUsd": 99996.44,
+      "realizedPnlUsd": -1.85,
+      "unrealizedPnlUsd": -1.71,
+      "drawdownPct": 0,
+      "openExposurePct": 9.5,
+      "btcPrice": 49166.75,
+      "solPrice": 60.265
+    },
+    {
+      "ts": "2026-12-29T05:25:34.815Z",
+      "equityUsd": 99997.55,
+      "realizedPnlUsd": -1.29,
+      "unrealizedPnlUsd": -1.16,
+      "drawdownPct": 0,
+      "openExposurePct": 9.5,
+      "btcPrice": 49170.05,
+      "solPrice": 60.265
+    }
+  ],
+  "recentTrades": [
+    {
+      "ts": "2026-12-29T05:25:34.815Z",
+      "candidateId": "FT-05",
+      "symbol": "SOL",
+      "action": "ARB_FILL",
+      "side": "ARB",
+      "price": 60.1954,
+      "execPrice": 60.1954,
+      "sizeUsd": 2500,
+      "spreadBps": 11.63,
+      "slippageBps": 4.41,
+      "feeUsd": 2.35,
+      "pnlUsd": 0.56,
+      "guardAction": "NONE",
+      "sixGateTrace": {
+        "scout": "Kraken->OKX",
+        "analyst": "RAW=11.63bps",
+        "skeptic": "NET=+2.22bps",
+        "risk": "CLIP=$2500",
+        "executor": "PAPER_ARB_FILL",
+        "logger": "APPENDED"
+      },
+      "reason": "Cross-venue SOL arb Kraken -> OKX (+2.22 bps net).",
+      "id": "ft_ft05_6c6c295222",
+      "auditHash": "6c6c29522232b76f167b2e4ee7670a2c62fbca94f7887c06be66fd06671aaa32"
+    },
+    {
+      "ts": "2026-12-29T05:25:23.201Z",
+      "candidateId": "FT-05",
+      "symbol": "SOL",
+      "action": "ARB_FILL",
+      "side": "ARB",
+      "price": 60.1894,
+      "execPrice": 60.1894,
+      "sizeUsd": 2500,
+      "spreadBps": 12.56,
+      "slippageBps": 4.41,
+      "feeUsd": 2.35,
+      "pnlUsd": 0.79,
+      "guardAction": "NONE",
+      "sixGateTrace": {
+        "scout": "Meteora DLMM->OKX",
+        "analyst": "RAW=12.56bps",
+        "skeptic": "NET=+3.15bps",
+        "risk": "CLIP=$2500",
+        "executor": "PAPER_ARB_FILL",
+        "logger": "APPENDED"
+      },
+      "reason": "Cross-venue SOL arb Meteora DLMM -> OKX (+3.15 bps net).",
+      "id": "ft_ft05_ca60773421",
+      "auditHash": "ca60773421f707be8386a8bf7883ab8cba991034762b6b553a6fd9b0c8dc51ce"
+    },
+    {
+      "ts": "2026-12-29T05:25:11.192Z",
+      "candidateId": "FT-05",
+      "symbol": "SOL",
+      "action": "ARB_FILL",
+      "side": "ARB",
+      "price": 60.1954,
+      "execPrice": 60.1954,
+      "sizeUsd": 2500,
+      "spreadBps": 11.63,
+      "slippageBps": 4.41,
+      "feeUsd": 2.35,
+      "pnlUsd": 0.56,
+      "guardAction": "NONE",
+      "sixGateTrace": {
+        "scout": "Kraken->OKX",
+        "analyst": "RAW=11.63bps",
+        "skeptic": "NET=+2.22bps",
+        "risk": "CLIP=$2500",
+        "executor": "PAPER_ARB_FILL",
+        "logger": "APPENDED"
+      },
+      "reason": "Cross-venue SOL arb Kraken -> OKX (+2.22 bps net).",
+      "id": "ft_ft05_a37ae3e33b",
+      "auditHash": "a37ae3e33b5b7469cd72737a40762feee6d638939ad6eed81e43457028c6da5b"
+    },
+    {
+      "ts": "2026-12-29T05:25:11.192Z",
+      "candidateId": "FT-05",
+      "symbol": "SOL/USDC",
+      "action": "OPEN_LP",
+      "side": "LP",
+      "price": 60.1954,
+      "execPrice": 60.1954,
+      "sizeUsd": 5000,
+      "spreadBps": 1,
+      "slippageBps": 0,
+      "feeUsd": 0.5,
+      "pnlUsd": -0.5,
+      "guardAction": "NONE",
+      "sixGateTrace": {
+        "scout": "METEORA_TVL=$209137",
+        "analyst": "APR=60.0%",
+        "skeptic": "CLEARED",
+        "risk": "LP_CAP=$5000",
+        "executor": "PAPER_LP_ACTIVE",
+        "logger": "APPENDED"
+      },
+      "reason": "Opened $5,000 paper Meteora SOL-USDC DLMM LP (APR 60.0%, fee 1 bps).",
+      "id": "ft_ft05_429ed44a19",
+      "auditHash": "429ed44a193d8b2703a5f6ec67283a0455b43c980f4697302d71e4cbad3cdfcb"
+    },
+    {
+      "ts": "2026-12-29T05:25:11.192Z",
+      "candidateId": "FT-01",
+      "symbol": "BTC",
+      "action": "OPEN_LONG",
+      "side": "BUY",
+      "price": 49163.8,
+      "execPrice": 49182.650207,
+      "sizeUsd": 4500,
+      "spreadBps": 0.2,
+      "slippageBps": 3.83,
+      "feeUsd": 2.7,
+      "pnlUsd": -2.7,
+      "guardAction": "NONE",
+      "sixGateTrace": {
+        "scout": "BTC@49163.75",
+        "analyst": "COMP=+0.93%",
+        "skeptic": "CLEARED",
+        "risk": "APPROVED($4500)",
+        "executor": "PAPER_BUY(BTC)",
+        "logger": "APPENDED"
+      },
+      "reason": "Composite 4h trend +0.93% cleared all 6 gates (1x spot).",
+      "id": "ft_ft01_b0121fe713",
+      "auditHash": "b0121fe7138a719d6042a05699d73b8d2efd99df11d51d24f0bcd93edb29fec1"
+    }
+  ],
+  "proofHash": "fe112d3f267041c12f4c964e21c51f0eadb01dcc0f5f536682be8e86972a53d4"
+}

@@ -45,6 +45,13 @@ import aperture500Data from "./aperture-500-data.json";
 import venueTrialData from "./venue-trial-data.json";
 import bot10yData from "./bot-10y-data.json";
 import mtfStressData from "./mtf-stress-data.json";
+import forwardTestData from "./forward-test-data.json";
+import {
+  createInitialForwardSession,
+  evaluateForwardTestTick,
+} from "../../src/lib/forward-test/engine";
+import { fetchForwardMarketBundle } from "../../src/lib/forward-test/market-fetcher";
+import type { ForwardTestSessionState, ForwardTradeRecord } from "../../src/lib/forward-test/types";
 import type {
   Aperture500Report,
   Bot10YReport,
@@ -1716,6 +1723,199 @@ const worker = {
           200,
           cfColo,
           "public, max-age=60, s-maxage=300"
+        );
+      }
+
+      if (path === "/api/forward-test/state" && request.method === "GET") {
+        let session: ForwardTestSessionState = forwardTestData as unknown as ForwardTestSessionState;
+        let source = "bundled-snapshot";
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const sql = getSql(env);
+            const [sRows, tRows] = await Promise.all([
+              sql`
+                SELECT state_json
+                FROM vetodesk_forward_sessions
+                WHERE id = 'demo-tier1-primary'
+                LIMIT 1
+              `,
+              sql`
+                SELECT id, candidate_id, symbol, action, side, price, exec_price,
+                  size_usd, spread_bps, slippage_bps, fee_usd, pnl_usd, guard_action,
+                  reason, trace_json, audit_hash, created_at
+                FROM vetodesk_forward_trades
+                WHERE session_id = 'demo-tier1-primary'
+                ORDER BY created_at DESC
+                LIMIT 50
+              `,
+            ]);
+            const sessList = sRows as unknown as Array<{ state_json: ForwardTestSessionState }>;
+            const trList = tRows as unknown as Array<Record<string, unknown>>;
+            if (sessList.length > 0 && sessList[0].state_json?.sessionId) {
+              const trades: ForwardTradeRecord[] = trList.map((r) => ({
+                id: String(r.id),
+                ts: String(r.created_at),
+                candidateId: String(r.candidate_id),
+                symbol: String(r.symbol),
+                action: String(r.action) as ForwardTradeRecord["action"],
+                side: String(r.side) as ForwardTradeRecord["side"],
+                price: Number(r.price),
+                execPrice: Number(r.exec_price),
+                sizeUsd: Number(r.size_usd),
+                spreadBps: Number(r.spread_bps),
+                slippageBps: Number(r.slippage_bps),
+                feeUsd: Number(r.fee_usd),
+                pnlUsd: Number(r.pnl_usd),
+                guardAction: String(r.guard_action),
+                sixGateTrace: (r.trace_json as Record<string, string>) ?? {},
+                reason: String(r.reason),
+                auditHash: String(r.audit_hash),
+              }));
+              session = {
+                ...sessList[0].state_json,
+                recentTrades: trades.length > 0 ? trades : sessList[0].state_json.recentTrades,
+              };
+              source = "neon-postgres";
+            }
+          } catch {
+            // fall back cleanly to bundled snapshot
+          }
+        }
+        return jsonResponse(
+          {
+            session,
+            source,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo,
+          "public, max-age=15, s-maxage=30"
+        );
+      }
+
+      if (path === "/api/forward-test/tick" && request.method === "POST") {
+        const auth = await requireAuthSession(request, env);
+        if (!auth) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
+        let prevSession: ForwardTestSessionState = forwardTestData as unknown as ForwardTestSessionState;
+        const sql = getSql(env);
+        const existingRows = (await sql`
+          SELECT state_json FROM vetodesk_forward_sessions WHERE id = 'demo-tier1-primary' LIMIT 1
+        `) as unknown as Array<{ state_json: ForwardTestSessionState }>;
+        if (existingRows.length > 0 && existingRows[0].state_json?.sessionId) {
+          prevSession = existingRows[0].state_json;
+        }
+        const bundle = await fetchForwardMarketBundle();
+        const { nextState, newTrades } = evaluateForwardTestTick(prevSession, bundle, Date.now());
+        await sql`
+          INSERT INTO vetodesk_forward_sessions (
+            id, mode, starting_capital_usd, equity_usd, realized_pnl_usd,
+            unrealized_pnl_usd, max_drawdown_pct, tick_count, desk_locked,
+            proof_hash, state_json, updated_at
+          )
+          VALUES (
+            'demo-tier1-primary', ${nextState.mode}, ${nextState.startingCapitalUsd},
+            ${nextState.equityUsd}, ${nextState.realizedPnlUsd}, ${nextState.unrealizedPnlUsd},
+            ${nextState.maxDrawdownPct}, ${nextState.tickCount}, ${nextState.deskLocked},
+            ${nextState.proofHash}, ${JSON.stringify(nextState)}::jsonb, NOW()
+          )
+          ON CONFLICT (id) DO UPDATE SET
+            equity_usd = EXCLUDED.equity_usd,
+            realized_pnl_usd = EXCLUDED.realized_pnl_usd,
+            unrealized_pnl_usd = EXCLUDED.unrealized_pnl_usd,
+            max_drawdown_pct = EXCLUDED.max_drawdown_pct,
+            tick_count = EXCLUDED.tick_count,
+            desk_locked = EXCLUDED.desk_locked,
+            proof_hash = EXCLUDED.proof_hash,
+            state_json = EXCLUDED.state_json,
+            updated_at = NOW()
+        `;
+        for (const t of newTrades) {
+          await sql`
+            INSERT INTO vetodesk_forward_trades (
+              id, session_id, candidate_id, symbol, action, side, price, exec_price,
+              size_usd, spread_bps, slippage_bps, fee_usd, pnl_usd, guard_action,
+              reason, trace_json, audit_hash
+            )
+            VALUES (
+              ${t.id}, 'demo-tier1-primary', ${t.candidateId}, ${t.symbol}, ${t.action}, ${t.side},
+              ${t.price}, ${t.execPrice}, ${t.sizeUsd}, ${t.spreadBps}, ${t.slippageBps},
+              ${t.feeUsd}, ${t.pnlUsd}, ${t.guardAction}, ${t.reason},
+              ${JSON.stringify(t.sixGateTrace)}::jsonb, ${t.auditHash}
+            )
+            ON CONFLICT (id) DO NOTHING
+          `;
+        }
+        await recordNeonAuditEvent(env, {
+          userId: auth.user.id,
+          eventType: "FORWARD_TEST_TICK",
+          actor: auth.user.username,
+          detail: `Edge tick #${nextState.tickCount}: equity=$${nextState.equityUsd.toFixed(2)}, realized=$${nextState.realizedPnlUsd.toFixed(2)}, newTrades=${newTrades.length}, sources=${nextState.activeSources.join(",")}.`,
+          metadata: {
+            tickCount: nextState.tickCount,
+            equityUsd: nextState.equityUsd,
+            proofHash: nextState.proofHash.slice(0, 16),
+          },
+        });
+        return jsonResponse(
+          {
+            session: nextState,
+            newTrades,
+            liveRefreshed: true,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo
+        );
+      }
+
+      if (path === "/api/forward-test/reset" && request.method === "POST") {
+        const auth = await requireAuthSession(request, env);
+        if (!auth) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
+        const fresh = createInitialForwardSession();
+        const sql = getSql(env);
+        await sql`
+          INSERT INTO vetodesk_forward_sessions (
+            id, mode, starting_capital_usd, equity_usd, realized_pnl_usd,
+            unrealized_pnl_usd, max_drawdown_pct, tick_count, desk_locked,
+            proof_hash, state_json, updated_at
+          )
+          VALUES (
+            'demo-tier1-primary', ${fresh.mode}, ${fresh.startingCapitalUsd},
+            ${fresh.equityUsd}, ${fresh.realizedPnlUsd}, ${fresh.unrealizedPnlUsd},
+            ${fresh.maxDrawdownPct}, ${fresh.tickCount}, ${fresh.deskLocked},
+            ${fresh.proofHash}, ${JSON.stringify(fresh)}::jsonb, NOW()
+          )
+          ON CONFLICT (id) DO UPDATE SET
+            equity_usd = EXCLUDED.equity_usd,
+            realized_pnl_usd = EXCLUDED.realized_pnl_usd,
+            unrealized_pnl_usd = EXCLUDED.unrealized_pnl_usd,
+            max_drawdown_pct = EXCLUDED.max_drawdown_pct,
+            tick_count = EXCLUDED.tick_count,
+            desk_locked = EXCLUDED.desk_locked,
+            proof_hash = EXCLUDED.proof_hash,
+            state_json = EXCLUDED.state_json,
+            updated_at = NOW()
+        `;
+        await recordNeonAuditEvent(env, {
+          userId: auth.user.id,
+          eventType: "FORWARD_TEST_RESET",
+          actor: auth.user.username,
+          detail: "Reset demo-tier1-primary forward-test session to $100,000 baseline (audit history preserved).",
+        });
+        return jsonResponse(
+          {
+            session: fresh,
+            reset: true,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo
         );
       }
 
