@@ -38,7 +38,7 @@ export function TopNav() {
         backgroundColor: "color-mix(in srgb, var(--bg-canvas) 92%, transparent)",
       }}
     >
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-1 px-2.5 py-2.5 sm:gap-2 sm:px-6">
         <Link href="/" className="flex items-center gap-2.5">
           <BrandMark size={30} />
           <div className="leading-tight">
@@ -74,7 +74,7 @@ export function TopNav() {
           })}
         </nav>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1 sm:gap-2">
           <Link
             href={normalizedPath === "/" ? "/app" : "/"}
             className="btn-secondary inline-flex shrink-0 items-center whitespace-nowrap px-2 py-1 font-mono text-[10px] font-bold md:hidden"
@@ -111,7 +111,7 @@ export function TopNav() {
                 color: "var(--ink-primary)",
               }}
             >
-              <span className="max-w-[78px] truncate font-semibold sm:max-w-none">
+              <span className="max-w-[54px] truncate font-semibold sm:max-w-none">
                 {user.username}
               </span>
               <button
@@ -137,7 +137,7 @@ export function TopNav() {
           )}
 
           <div
-            className="inline-flex items-center rounded border px-1 py-0.5 sm:px-1.5 sm:py-1"
+            className="inline-flex items-center rounded border px-0.5 py-0.5 sm:px-1.5 sm:py-1"
             style={{
               borderColor: "var(--border-hairline)",
               backgroundColor: "var(--bg-surface)",
@@ -150,7 +150,7 @@ export function TopNav() {
                 type="button"
                 onClick={() => setLang(code)}
                 aria-label={`Switch language to ${code.toUpperCase()}`}
-                className="rounded px-1.5 py-0.5 font-mono text-[10px] uppercase transition-colors sm:text-[11px]"
+                className="rounded px-1 py-0.5 font-mono text-[10px] uppercase transition-colors sm:px-1.5 sm:text-[11px]"
                 style={{
                   backgroundColor: lang === code ? "var(--action-primary)" : "transparent",
                   color: lang === code ? "var(--on-action-primary)" : "var(--ink-muted)",
