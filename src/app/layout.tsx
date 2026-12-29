@@ -4,8 +4,6 @@ import "./globals.css";
 import { AppProvider } from "@/components/AppContext";
 import { TopNav } from "@/components/TopNav";
 import { Footer } from "@/components/Footer";
-import { TakeOverModal } from "@/components/TakeOverModal";
-import { WalkthroughModal } from "@/components/WalkthroughModal";
 
 const spaceGrotesk = Space_Grotesk({
   subsets: ["latin"],
@@ -26,9 +24,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "VetoDesk — Six-Agent Controlled Trading Desk",
+  title: "VetoDesk — 7x24 Cloud Crypto Trading Bot",
   description:
-    "Six isolated Grok trading desk agents (SCOUT, ANALYST, SKEPTIC, RISK, EXECUTOR, LOGGER) enforcing strict separation of powers, append-only logging, and Solana Devnet audit verification.",
+    "7x24 cloud quantitative crypto trading bot with Spot, Futures, AI DCA, Grid, Backtest, Logs, and 26-exchange API management.",
 };
 
 export default function RootLayout({
@@ -60,8 +58,6 @@ export default function RootLayout({
             {children}
           </main>
           <Footer />
-          <TakeOverModal />
-          <WalkthroughModal />
         </AppProvider>
       </body>
     </html>

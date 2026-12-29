@@ -45,7 +45,7 @@ export interface TranslationBundle {
 
 export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
   en: {
-    brandTagline: "Six-Agent Clearinghouse",
+    brandTagline: "7x24 Cloud Trading",
     navOverview: "Overview",
     navDesk: "Command Desk",
     navScreener: "Live Screener",
@@ -53,12 +53,12 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     navStrategies: "1000 SOL Lab",
     navLedger: "Ledger & Devnet",
     navArchitecture: "Architecture",
-    guidedTour: "Guided Tour",
-    takeOverLabel: "Take Over Gate",
+    guidedTour: "Guide",
+    takeOverLabel: "API Safety",
     heroEyebrow: "GROK_TRADING_DESK // PAPER DRY-RUN GOVERNANCE",
     heroTitle: "Six isolated agents. Five ways to say no. One append-only ledger.",
     heroSubtitle:
-      "VetoDesk replaces reckless single-agent trading bots with a strict separation-of-powers clearinghouse. Every candidate moves sequentially from SCOUT through ANALYST, SKEPTIC, RISK, EXECUTOR, and LOGGER — and doing nothing is always a valid outcome.",
+      "VetoDesk executes Spot, Futures, AI DCA, Grid, and Arbitrage strategies on 7x24 cloud infrastructure with real-time risk protection.",
     heroPrimaryCta: "Open Command Desk",
     heroSecondaryCta: "60s Interactive Tour",
     telemetryHeading: "Live Multi-Venue Spot Telemetry",
@@ -90,10 +90,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     archSubtitle:
       "Adversarial architecture, separation-of-powers enforcement, and institutional governance dossier.",
     footerNote:
-      "VetoDesk operates strictly in PAPER_DRY_RUN mode. Credentials, seeds, 2FA, and live orders require explicit Take Over authority.",
+      "VetoDesk 7x24 Cloud Trading Bot. Exchange API keys are encrypted with AES-256-GCM and withdrawal permission remains disabled.",
   },
   id: {
-    brandTagline: "Kliring Enam Agen",
+    brandTagline: "Trading Cloud 7x24",
     navOverview: "Ringkasan",
     navDesk: "Meja Komando",
     navScreener: "Screener Bot",
@@ -101,12 +101,12 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     navStrategies: "Lab 1000 SOL",
     navLedger: "Buku Besar & Devnet",
     navArchitecture: "Arsitektur",
-    guidedTour: "Tur Panduan",
-    takeOverLabel: "Gerbang Take Over",
+    guidedTour: "Panduan",
+    takeOverLabel: "Keamanan API",
     heroEyebrow: "GROK_TRADING_DESK // TATA KELOLA PAPER DRY-RUN",
     heroTitle: "Enam agen terpisah. Lima cara menolak. Satu buku besar permanen.",
     heroSubtitle:
-      "VetoDesk menggantikan bot agen tunggal yang berisiko dengan sistem kliring pemisahan wewenang yang ketat. Setiap kandidat bergerak berurutan dari SCOUT ke ANALYST, SKEPTIC, RISK, EXECUTOR, dan LOGGER — dan tidak bertransaksi adalah hasil yang sah.",
+      "VetoDesk menjalankan strategi Spot, Futures, AI DCA, Grid, dan Arbitrase di cloud 7x24 dengan proteksi risiko real-time.",
     heroPrimaryCta: "Buka Meja Komando",
     heroSecondaryCta: "Tur Interaktif 60 Detik",
     telemetryHeading: "Telemetri Pasar Spot Multi-Bursa Langsung",
@@ -138,10 +138,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     archSubtitle:
       "Arsitektur adversarial, penegakan pemisahan wewenang, dan tata kelola institusional.",
     footerNote:
-      "VetoDesk berjalan ketat dalam mode PAPER_DRY_RUN. Kredensial, seed, 2FA, dan order nyata wajib melalui Take Over.",
+      "VetoDesk Bot Trading Cloud 7x24. API bursa dienkripsi AES-256-GCM dan izin penarikan dana selalu dinonaktifkan.",
   },
   ja: {
-    brandTagline: "6エージェント審査基盤",
+    brandTagline: "7x24 クラウドトレード",
     navOverview: "概要",
     navDesk: "コマンドデスク",
     navScreener: "ライブ監視",
@@ -149,12 +149,12 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     navStrategies: "1000 SOL検証",
     navLedger: "台帳とDevnet",
     navArchitecture: "設計仕様",
-    guidedTour: "ガイドツアー",
-    takeOverLabel: "Take Over ゲート",
+    guidedTour: "ガイド",
+    takeOverLabel: "API保護",
     heroEyebrow: "GROK_TRADING_DESK // ペーパードライラン統制",
     heroTitle: "6つの独立エージェント。5段階の拒否権。改ざん不能な台帳。",
     heroSubtitle:
-      "VetoDeskは単一エージェントの暴走を防ぐ厳格な権限分離型トレード審査システムです。候補はSCOUTからANALYST、SKEPTIC、RISK、EXECUTOR、LOGGERへ順次に進み、見送りも正当な判断として記録されます。",
+      "VetoDeskはSpot・Futures・AI DCA・Grid・Arbitrage戦略を7x24クラウド上で実行し、リアルタイムのリスク制御を提供します。",
     heroPrimaryCta: "コマンドデスクを開く",
     heroSecondaryCta: "60秒インタラクティブ案内",
     telemetryHeading: "マルチ取引所リアルタイム相場テレメトリ",
@@ -184,6 +184,6 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     archTitle: "状態遷移・リスク不変条件・事業概要",
     archSubtitle: "敵対的検証アーキテクチャ、権限分離ルール、および運用ガバナンス仕様。",
     footerNote:
-      "VetoDeskはPAPER_DRY_RUN専用で動作します。認証情報・署名・実注文にはTake Over承認が必須です。",
+      "VetoDesk 7x24クラウドトレードボット。取引所APIキーはAES-256-GCMで暗号化され、出金権限は無効化されています。",
   },
 };

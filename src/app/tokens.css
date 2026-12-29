@@ -38,10 +38,12 @@
   /* Data / Verdict Semantic Colors */
   --data-cleared: var(--p-emerald-400);
   --data-cleared-bg: rgba(14, 203, 129, 0.12);
+  --on-cleared: #ffffff;
   --data-challenged: var(--p-amber-400);
   --data-challenged-bg: rgba(245, 158, 11, 0.14);
   --data-rejected: var(--p-crimson-400);
   --data-rejected-bg: rgba(246, 70, 93, 0.13);
+  --on-rejected: #ffffff;
   --data-telemetry: var(--p-azure-400);
   --data-telemetry-bg: rgba(59, 158, 255, 0.13);
 
@@ -92,10 +94,12 @@
   /* Data / Verdict Semantic Colors */
   --data-cleared: var(--p-emerald-700);
   --data-cleared-bg: rgba(11, 158, 99, 0.1);
+  --on-cleared: #ffffff;
   --data-challenged: var(--p-ochre-700);
   --data-challenged-bg: rgba(180, 105, 14, 0.1);
   --data-rejected: var(--p-crimson-700);
   --data-rejected-bg: rgba(207, 48, 74, 0.1);
+  --on-rejected: #ffffff;
   --data-telemetry: var(--p-cobalt-700);
   --data-telemetry-bg: rgba(31, 111, 235, 0.1);
 

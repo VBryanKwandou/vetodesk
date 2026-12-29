@@ -490,51 +490,51 @@ export function ForwardTestSection({ liveTick }: { liveTick: LiveScreenerTick | 
         )}
       </div>
 
-      {/* Transparent 3-Stage Activation Gate Strip */}
+      {/* Clean ApolloBot-Style Cloud Server & API Strip */}
       <div className="grid gap-3 md:grid-cols-3">
         <div
           className="ledger-card p-3.5"
           style={{ borderColor: "var(--data-cleared)" }}
         >
           <div className="flex items-center justify-between font-mono text-[10px] font-bold">
-            <span style={{ color: "var(--data-cleared)" }}>STAGE 1 · ACTIVE NOW</span>
+            <span style={{ color: "var(--data-cleared)" }}>CLOUD DEMO · ACTIVE</span>
             <CheckCircle2 className="h-3.5 w-3.5" style={{ color: "var(--data-cleared)" }} />
           </div>
-          <p className="mt-1 text-xs font-semibold">Demo Paper Live Market</p>
+          <p className="mt-1 text-xs font-semibold">Cloud Demo Mode ($0 Real Risk)</p>
           <p className="mt-0.5 text-[11px]" style={{ color: "var(--ink-muted)" }}>
-            0 login exchange, $0 uang asli. Real live quotes, candles, slippage, fees, and Neon audit ledger.
+            0 login exchange, $0 uang asli. Harga &amp; candle real-time, slippage dinamis, dan buku besar Neon.
           </p>
         </div>
 
         <div className="ledger-card p-3.5">
           <div className="flex items-center justify-between font-mono text-[10px] font-bold">
-            <span style={{ color: "var(--data-telemetry)" }}>STAGE 2 · OPTIONAL</span>
+            <span style={{ color: "var(--data-telemetry)" }}>API VAULT · 26 VENUES</span>
             <Database className="h-3.5 w-3.5" style={{ color: "var(--data-telemetry)" }} />
           </div>
-          <p className="mt-1 text-xs font-semibold">Exchange Testnet / Demo API</p>
+          <p className="mt-1 text-xs font-semibold">Exchange API Vault (Withdraw OFF)</p>
           <p className="mt-0.5 text-[11px]" style={{ color: "var(--ink-muted)" }}>
-            Opsional via tab Bots &amp; API (OKX Demo, Bybit Testnet, Kraken Read-Only). Withdraw wajib OFF.
+            Bind OKX, Bybit, Bitget, Gate.io, KuCoin, MEXC, BingX, HTX, CoinW, Pintu Pro &amp; DEX terenkripsi AES-256.
           </p>
         </div>
 
         <div className="ledger-card p-3.5">
           <div className="flex items-center justify-between font-mono text-[10px] font-bold">
-            <span style={{ color: "var(--data-challenged)" }}>STAGE 3 · LOCKED</span>
-            <Lock className="h-3.5 w-3.5" style={{ color: "var(--data-challenged)" }} />
+            <span style={{ color: "var(--data-cleared)" }}>7x24 CLOUD · WAIVED</span>
+            <Lock className="h-3.5 w-3.5" style={{ color: "var(--data-cleared)" }} />
           </div>
-          <p className="mt-1 text-xs font-semibold">Real Money Live Execution</p>
+          <p className="mt-1 text-xs font-semibold">7x24 Cloud Execution (&lt;= 1% CF Quota)</p>
           <p className="mt-0.5 text-[11px]" style={{ color: "var(--ink-muted)" }}>
-            Diblokir sampai lolos 14-30 hari forward-test OOS + izin eksplisit operator via Take Over.
+            Gas fee $0.00 (Waived). Cron cloud tiap 2 menit (0.72%/hari), 0.000s Vercel CPU, 0 KV writes.
           </p>
         </div>
       </div>
 
-      {/* 24/7 Cloudflare Edge <= 1% Compute & Zero-Lag Watchdog Strip */}
+      {/* 7x24 Cloud Trading Server & Gas Quota Strip */}
       <div className="ledger-card p-4 font-mono">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b" style={{ borderColor: "var(--border-hairline)" }}>
           <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider">
             <Cpu className="h-3.5 w-3.5" style={{ color: "var(--data-cleared)" }} />
-            <span>24/7 Cloudflare Edge Autonomous Engine (Strict &lt;= 1.00% Daily Budget)</span>
+            <span>7x24 Cloud Trading Server &amp; Gas Quota (Strict &lt;= 1.00% CF)</span>
           </div>
           <button
             type="button"

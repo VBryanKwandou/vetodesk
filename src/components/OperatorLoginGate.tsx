@@ -136,10 +136,10 @@ export function OperatorLoginGate({
           <BrandMark size={44} />
         </div>
         <h1 className="mt-4 font-display text-2xl font-bold tracking-tight">
-          VetoDesk Quant Terminal
+          VetoDesk Cloud Bot
         </h1>
         <p className="mt-1 text-xs" style={{ color: "var(--ink-muted)" }}>
-          ApolloBot-parity 26-exchange hub, 525-bot screener &amp; 6-agent desk
+          7x24 Cloud Crypto Trading Bot · 26 Exchanges · Neon Live
         </p>
       </div>
 
