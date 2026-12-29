@@ -130,11 +130,15 @@ function GrowthChartSvg({
   const h = 210;
   const pad = 28;
   const vals = points.flatMap((p) => [p.strategyEq, p.buyHoldEq]);
-  const minV = Math.min(...vals) * 0.94;
-  const maxV = Math.max(...vals) * 1.05;
-  const rng = Math.max(1, maxV - minV);
+  const rawMin = Math.max(1, Math.min(...vals));
+  const rawMax = Math.max(...vals);
+  const useLog = rawMax / rawMin > 8;
+  const tx = (v: number) => (useLog ? Math.log10(Math.max(1, v)) : v);
+  const lo = tx(rawMin * 0.9);
+  const hi = tx(rawMax * 1.08);
+  const rng = Math.max(0.01, hi - lo);
   const x = (i: number) => pad + (i / (points.length - 1)) * (w - pad * 2);
-  const y = (v: number) => h - pad - ((v - minV) / rng) * (h - pad * 2);
+  const y = (v: number) => h - pad - ((tx(v) - lo) / rng) * (h - pad * 2);
   const stratD = points
     .map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(p.strategyEq).toFixed(1)}`)
     .join(" ");
@@ -143,11 +147,17 @@ function GrowthChartSvg({
     .map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(p.buyHoldEq).toFixed(1)}`)
     .join(" ");
 
+  const fmtAxis = (v: number) => {
+    if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`;
+    if (v >= 1_000) return `$${(v / 1_000).toFixed(v >= 10_000 ? 0 : 1)}k`;
+    return `$${v.toFixed(0)}`;
+  };
+
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className={`${heightClass} w-full`} role="img" aria-label={label}>
       {[0, 0.33, 0.66, 1].map((t) => {
         const py = pad + t * (h - pad * 2);
-        const val = maxV - t * rng;
+        const val = useLog ? Math.pow(10, hi - t * rng) : hi - t * rng;
         return (
           <g key={t}>
             <line
@@ -167,7 +177,7 @@ function GrowthChartSvg({
               fillOpacity="0.58"
               fontFamily="monospace"
             >
-              ${val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : val.toFixed(0)}
+              {fmtAxis(val)}
             </text>
           </g>
         );
@@ -193,7 +203,7 @@ function GrowthChartSvg({
         fillOpacity="0.58"
         fontFamily="monospace"
       >
-        {points[points.length - 1].date}
+        {points[points.length - 1].date}{useLog ? " (log)" : ""}
       </text>
     </svg>
   );

@@ -35,7 +35,7 @@ export function TopNav() {
               VetoDesk
             </span>
             <span
-              className="block font-mono text-[9px] uppercase tracking-wider sm:text-[10px]"
+              className="hidden font-mono text-[10px] uppercase tracking-wider sm:block"
               style={{ color: "var(--ink-muted)" }}
             >
               7x24 CLOUD TRADING
@@ -112,9 +112,9 @@ export function TopNav() {
             <button
               type="button"
               onClick={openLoginModal}
-              className="btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 font-mono text-xs font-bold"
+              className="btn-primary inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 py-1.5 font-mono text-[11px] font-bold sm:px-3 sm:text-xs"
             >
-              <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+              <LogIn className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Sign In</span>
             </button>
           )}
