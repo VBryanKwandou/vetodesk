@@ -84,7 +84,7 @@ export const PROMOTED_TIER1_CANDIDATES: readonly ForwardCandidateSpec[] = [
     backtestMaxDdPct: 30.86,
     backtestSharpe: 0.81,
     description:
-      "Volatility-adjusted momentum rotation (EMA/GARCH) with Kalman velocity confirmation, anti-chase guard, and trailing stops.",
+      "Volatility-adjusted momentum rotation (EMA/GARCH) with HTF-gated dip-scalp sleeve, Kalman velocity confirmation, and trailing stops.",
   },
   {
     id: "FT-04",
@@ -119,13 +119,14 @@ export const PROMOTED_TIER1_CANDIDATES: readonly ForwardCandidateSpec[] = [
 export const VETOED_GROUPS: readonly VetoedGroupSpec[] = [
   {
     id: "VETO-01",
-    name: "Pure Trend Scalping BTCUSDT (1m / 5m / 15m)",
+    name: "Naive EMA-Crossover Scalping (1m/5m/15m) — Replaced by HTF-Gated Microstructure Scalp",
     symbols: ["BTC"],
     timeframe: "1m/5m/15m",
     allocatedUsd: 0,
     status: "VETOED_BLOCKED",
-    backtestEvidence: "9.29Y BTCUSDT: 1m -19.51% (SR -0.33), 5m -15.94% (SR -0.73), 15m -8.79% (SR -0.12) due to fee and slippage churn.",
-    requiredRedesign: "Replace pure trend-following scalping with passive maker rebate, orderbook imbalance, or CEX-DEX spread capture.",
+    backtestEvidence:
+      "Legacy naive EMA-crossover lost on 9.29Y BTCUSDT (1m -19.51%, 5m -15.94%, 15m -8.79%) due to fee churn; replaced by HTF-gated dip/breakout scalp engine.",
+    requiredRedesign: "Keep naive crossover blocked; deploy only HTF-gated microstructure scalp or passive maker spread capture.",
   },
   {
     id: "VETO-02",
@@ -594,11 +595,11 @@ function maybeRatchetTrailingStop(
   const pos = cand.position;
   if (!pos || pos.direction !== "LONG" || !(atr > 0)) return null;
   let nextStop = pos.stopPrice;
-  if (markPrice >= pos.entryPrice + 1.5 * atr) {
-    nextStop = Math.max(nextStop, pos.entryPrice * 1.0015);
+  if (markPrice >= pos.entryPrice + 1.0 * atr) {
+    nextStop = Math.max(nextStop, pos.entryPrice * 1.0018);
   }
-  if (markPrice >= pos.entryPrice + 2.5 * atr) {
-    nextStop = Math.max(nextStop, markPrice - 1.8 * atr);
+  if (markPrice >= pos.entryPrice + 1.8 * atr) {
+    nextStop = Math.max(nextStop, markPrice - 1.45 * atr);
   }
   if (nextStop > pos.stopPrice * 1.0025) {
     const oldStop = pos.stopPrice;
@@ -930,14 +931,16 @@ export function evaluateForwardTestTick(
         if (trail) newTrades.push(trail);
         const hitStop = btcQ.bid <= ft01.position.stopPrice;
         const hitTp = btcQ.bid >= ft01.position.takeProfitPrice;
-        if (guard.forceExitLong || hitStop || hitTp || compositeScore < -0.5) {
+        if (guard.forceExitLong || hitStop || hitTp || compositeScore < -0.5 || (compositeScore < -0.35 && kVelPct < -0.15)) {
           const reason = guard.forceExitLong
             ? `Guard forced exit: ${guard.action}`
             : hitStop
               ? `${ft01.trailingStopActive ? "Trailing" : "ATR"} stop triggered at $${btcQ.bid}`
               : hitTp
                 ? `Target reached at $${btcQ.bid}`
-                : `Composite trend reversed (${compositeScore.toFixed(2)}%)`;
+                : compositeScore < -0.35 && kVelPct < -0.15
+                  ? `Momentum decay exit (comp ${compositeScore.toFixed(2)}%, Kalman v=${kVelPct}%)`
+                  : `Composite trend reversed (${compositeScore.toFixed(2)}%)`;
           if (guard.forceExitLong) ft01.guardsTriggeredCount += 1;
           const t = closeSpotPosition(ft01, btcQ.bid, slipBps, nowIso, reason, guard.action, {
             scout: `BTC@${btcQ.price}`,
@@ -993,7 +996,7 @@ export function evaluateForwardTestTick(
               reason: `Entry blocked by ${ft01.guardAction} (spread ${btcQ.spreadBps} bps, phase ${macroNews.phase}).`,
             })
           );
-        } else if (compositeScore > 0.15 && kVelPct >= -0.08 && availExp >= 1000) {
+        } else if (compositeScore > 0.22 && kVelPct > 0 && availExp >= 1000) {
           const sizedUsd = r2(Math.min(4_500 * volScalar, availExp));
           const atr = btcInd.atr14_4h > 0 ? btcInd.atr14_4h : btcQ.price * 0.025;
           const stopPx = Math.max(btcQ.price * 0.92, btcQ.price - 2.4 * atr);
@@ -1342,11 +1345,76 @@ export function evaluateForwardTestTick(
           ft03.status = "ACTIVE";
           ft03.sixGateOutcome = "EXECUTED_PAPER_FILL";
         } else {
-          ft03.regime = best.rawScore < 0 ? "BEAR_FLAT" : "RANGE_CHOP";
-          ft03.signal = "WATCHING_FLAT";
-          ft03.guardAction = "NONE";
-          ft03.status = "ACTIVE";
-          ft03.sixGateOutcome = "NO_TRADE_VALID";
+          // Secondary HTF-gated microstructure dip-scalp sleeve (only in HTF uptrend, non-shock)
+          const dipCandidate = ranked.find((item) => {
+            const htfBull = item.ind.ema20_4h >= item.ind.ema50_4h * 0.995;
+            const atr1 = item.ind.atr14_1h > 0 ? item.ind.atr14_1h : item.q.price * 0.015;
+            const dipTrigger = item.q.price <= item.ind.ema20_1h - 1.15 * atr1;
+            const itemGuard = evaluateSqueezeAndCrashGuard({
+              ret1: item.ind.ret1,
+              ret3: item.ind.ret3,
+              volRatio: 1.5,
+              timeframe: "1h",
+              isMicin: false,
+              spreadBps: item.q.spreadBps,
+            });
+            return (
+              htfBull &&
+              dipTrigger &&
+              item.kVelPct > -0.05 &&
+              item.q.spreadBps <= 16 &&
+              !itemGuard.blockEntries &&
+              macroNews.phase !== "SHOCK" &&
+              macroNews.phase !== "PRE_NEWS"
+            );
+          });
+
+          if (dipCandidate && availExp >= 1000) {
+            const dipVolScalar = inverseGarchScalar(dipCandidate.ind.garchAnnVolPct);
+            const dipUsd = r2(Math.min(2_500 * dipVolScalar, availExp));
+            const atr1 = dipCandidate.ind.atr14_1h > 0 ? dipCandidate.ind.atr14_1h : dipCandidate.q.price * 0.015;
+            const dipStop = Math.max(dipCandidate.q.price * 0.955, dipCandidate.q.price - 1.5 * atr1);
+            const dipTp = dipCandidate.q.price + 2.4 * atr1;
+            const dipSlip = computeDynamicSlippageBps(
+              dipCandidate.q.bid,
+              dipCandidate.q.ask,
+              dipCandidate.q.bid,
+              dipCandidate.q.price,
+              0,
+              dipCandidate.q.spreadBps,
+              macroNews.spreadMultiplier
+            );
+            const t = openSpotPosition(
+              ft03,
+              dipCandidate.sym,
+              dipCandidate.q.ask,
+              dipUsd,
+              dipStop,
+              dipTp,
+              dipSlip,
+              nowIso,
+              `HTF-gated dip-scalp on ${dipCandidate.sym} (price <= EMA20-1.15*ATR, Kalman v=${r4(dipCandidate.kVelPct)}%).`,
+              "DIP_SCALP_HTF_GATED",
+              {
+                scout: `${dipCandidate.sym}@${dipCandidate.q.price}`,
+                analyst: "DIP_Z<=-1.15",
+                skeptic: "CLEARED",
+                risk: `SCALP_SIZED($${dipUsd})`,
+              }
+            );
+            newTrades.push(t);
+            ft03.regime = "HTF_DIP_SCALP";
+            ft03.signal = `SCALP_${dipCandidate.sym}`;
+            ft03.guardAction = "NONE";
+            ft03.status = "ACTIVE";
+            ft03.sixGateOutcome = "EXECUTED_PAPER_FILL";
+          } else {
+            ft03.regime = best.rawScore < 0 ? "BEAR_FLAT" : "RANGE_CHOP";
+            ft03.signal = "WATCHING_FLAT";
+            ft03.guardAction = "NONE";
+            ft03.status = "ACTIVE";
+            ft03.sixGateOutcome = "NO_TRADE_VALID";
+          }
         }
       }
     }

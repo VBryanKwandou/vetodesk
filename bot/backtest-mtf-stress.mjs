@@ -187,12 +187,16 @@ class StreamingTfEngine {
     this.calendar = calendar;
     this.isMicin = Boolean(opts.isMicin);
     this.isStable = Boolean(opts.isStable);
+    this.isForex = Boolean(opts.isForex);
+    this.isScalpTf = tf === "1m" || tf === "5m" || tf === "15m";
+    this.barsPerHour = Math.max(1, Math.round(3_600_000 / TF_MS[tf]));
     this.baseFeeBps = opts.baseFeeBps ?? 6;
     this.extraSpreadBps = opts.extraSpreadBps ?? 2;
     this.useGuards = opts.useGuards !== false;
     this.newsShield = opts.newsShield !== false;
     this.allowShort = Boolean(opts.allowShort);
     this.annualFactor = TF_ANNUAL[tf] ?? 365;
+    this.barDailyScale = this.annualFactor / 365;
 
     // Resampling bucket state (when fed from 1m)
     this.tfMs = TF_MS[tf];
@@ -246,9 +250,25 @@ class StreamingTfEngine {
     this.aSlow = 2 / (Math.round(200 * scale) + 1);
     this.atr = 0;
     this.avgVol = 0;
-    this.garchVar = 0.0004;
+    this.garchVar = 0.0009 / this.barDailyScale;
     this.coolDownBars = 0;
     this.lastGuardAction = "NONE";
+    this.newsTrimmed = false;
+    this.peakSinceEntry = 0;
+    this.barsInTrade = 0;
+    this.entryMode = "NONE";
+
+    // Real-clock HTF regime & intraday anchor EMAs for scalp timeframes (1m/5m/15m)
+    this.emaHtfFast = 0;
+    this.emaHtfSlow = 0;
+    this.emaHtfMacro = 0;
+    this.emaMicroAnchor = 0;
+    this.hourAtr = 0;
+    this.aHtfFast = 2 / (Math.round(24 * this.barsPerHour) + 1);
+    this.aHtfSlow = 2 / (Math.round(168 * this.barsPerHour) + 1);
+    this.aHtfMacro = 2 / (Math.round(600 * this.barsPerHour) + 1);
+    this.aMicroAnchor = 2 / (Math.round(4 * this.barsPerHour) + 1);
+    this.aHourAtr = 1 / Math.max(2, Math.round(4 * this.barsPerHour));
 
     // Fixed ring buffer (20 bars) for sweep rolling high/low
     this.lowBuf = new Float64Array(20);
@@ -320,7 +340,12 @@ class StreamingTfEngine {
       this.emaFast = c;
       this.emaMid = c;
       this.emaSlow = c;
+      this.emaHtfFast = c;
+      this.emaHtfSlow = c;
+      this.emaHtfMacro = c;
+      this.emaMicroAnchor = c;
       this.atr = Math.max(h - l, c * 0.002);
+      this.hourAtr = Math.max(h - l, c * 0.006);
       this.avgVol = Math.max(v, 1);
       this.prevClose = o;
       this.prevC2 = o;
@@ -363,10 +388,15 @@ class StreamingTfEngine {
         } else {
           this.grossLoss += Math.abs(pnl);
         }
+        this.peakSinceEntry = 0;
+        this.barsInTrade = 0;
+        this.entryMode = "NONE";
       }
       if (Math.abs(this.curAlloc) <= 0.01 && Math.abs(this.pendingAlloc) > 0.01) {
         this.entryPrice = o;
         this.entryEquity = this.equity;
+        this.peakSinceEntry = o;
+        this.barsInTrade = 0;
       }
       this.curAlloc = this.pendingAlloc;
     }
@@ -417,12 +447,26 @@ class StreamingTfEngine {
     this.emaFast += this.aFast * (c - this.emaFast);
     this.emaMid += this.aMid * (c - this.emaMid);
     this.emaSlow += this.aSlow * (c - this.emaSlow);
+    if (this.isScalpTf) {
+      this.emaHtfFast += this.aHtfFast * (c - this.emaHtfFast);
+      this.emaHtfSlow += this.aHtfSlow * (c - this.emaHtfSlow);
+      this.emaHtfMacro += this.aHtfMacro * (c - this.emaHtfMacro);
+      this.emaMicroAnchor += this.aMicroAnchor * (c - this.emaMicroAnchor);
+      this.hourAtr += this.aHourAtr * (tr * Math.sqrt(this.barsPerHour) - this.hourAtr);
+    }
     this.avgVol = this.avgVol * 0.95 + v * 0.05;
     const ret1 = this.prevClose > 0 ? (c - this.prevClose) / this.prevClose : 0;
     const ret3 = this.prevC3 > 0 ? (c - this.prevC3) / this.prevC3 : 0;
-    this.garchVar = clamp(0.00002 + 0.08 * ret1 * ret1 + 0.89 * this.garchVar, 1e-7, 0.04);
+    const omega = 0.000025 / this.barDailyScale;
+    const maxVar = 0.08 / Math.sqrt(this.barDailyScale);
+    this.garchVar = clamp(omega + 0.06 * ret1 * ret1 + 0.92 * this.garchVar, 1e-10, maxVar);
     const gVolAnn = Math.sqrt(this.garchVar * this.annualFactor);
     const volRatio = this.avgVol > 0 ? v / this.avgVol : 1;
+
+    if (Math.abs(this.curAlloc) > 0.01) {
+      this.barsInTrade++;
+      if (this.curAlloc > 0 && c > this.peakSinceEntry) this.peakSinceEntry = c;
+    }
 
     // 6. Sweep detection (before updating ring buffer)
     const sweep =
@@ -441,10 +485,111 @@ class StreamingTfEngine {
     // 7. Compute next-bar target allocation (strictly from completed bar i)
     let nextAlloc = this.curAlloc;
     if (this.coolDownBars > 0) this.coolDownBars--;
+    const unrealPct =
+      this.curAlloc > 0.01 && this.entryPrice > 0 ? (c - this.entryPrice) / this.entryPrice : 0;
+    const drawFromPeak =
+      this.curAlloc > 0.01 && this.peakSinceEntry > 0
+        ? (this.peakSinceEntry - c) / this.peakSinceEntry
+        : 0;
 
     if (this.isStable) {
       if (c <= 0.9965) nextAlloc = 0.85;
       else if (c >= 0.9998 && this.curAlloc > 0) nextAlloc = 0;
+    } else if (this.isForex) {
+      // Dedicated Ornstein-Uhlenbeck mean reversion for range-bound FX
+      const fxZ = (c - this.emaSlow) / Math.max(this.atr * 3.0, c * 0.002);
+      if (this.curAlloc <= 0.01) {
+        if (fxZ <= -1.6 && c > o) nextAlloc = 0.65;
+      } else if (fxZ >= 0.4 || unrealPct <= -0.015) {
+        nextAlloc = 0;
+      }
+    } else if (this.isScalpTf) {
+      // Institutional HTF-Gated Microstructure Scalp Engine (1m / 5m / 15m)
+      const htfBull = this.emaHtfFast > this.emaHtfSlow && this.emaHtfSlow >= this.emaHtfMacro * 0.992;
+      const htfBear = this.emaHtfFast < this.emaHtfSlow * 0.994 && c < this.emaHtfSlow;
+      const dipZ = (c - this.emaMicroAnchor) / Math.max(this.hourAtr, c * 0.003);
+      const volScale = clamp(0.65 / Math.max(0.22, gVolAnn), 0.3, 1.0);
+      const ddScale = dd >= 0.18 ? 0.55 : dd >= 0.10 ? 0.75 : 1.0;
+      const targetCap = 0.95 * volScale * ddScale;
+
+      if (this.curAlloc <= 0.01) {
+        if (this.coolDownBars === 0) {
+          if (htfBull && ((sweep === "BULL_SWEEP" && dipZ <= -0.3) || (dipZ <= -1.15 && c > o && ret1 > 0))) {
+            nextAlloc = targetCap;
+            this.entryMode = "DIP";
+          } else if (
+            this.emaHtfFast > this.emaHtfSlow * 1.006 &&
+            this.emaHtfSlow > this.emaHtfMacro &&
+            c > this.emaMicroAnchor &&
+            dipZ <= 1.25 &&
+            c > o
+          ) {
+            nextAlloc = targetCap;
+            this.entryMode = "TREND";
+          }
+        }
+      } else {
+        const trailDist = clamp(2.8 * (this.hourAtr / c), 0.018, 0.045);
+        const stopDist = clamp(3.2 * (this.hourAtr / c), 0.028, 0.055);
+        if (unrealPct >= 0.022 && drawFromPeak >= trailDist) {
+          nextAlloc = 0;
+          this.coolDownBars = Math.round(this.barsPerHour * 0.5);
+        } else if (this.entryMode === "DIP" && unrealPct >= 0.018 && dipZ >= 1.1 && c < o) {
+          nextAlloc = 0;
+          this.coolDownBars = Math.round(this.barsPerHour * 0.5);
+        } else if (this.barsInTrade >= 3 && unrealPct <= -stopDist) {
+          nextAlloc = 0;
+          this.coolDownBars = this.barsPerHour * 2;
+        } else if (htfBear && sweep !== "BULL_SWEEP") {
+          nextAlloc = 0;
+          this.coolDownBars = this.barsPerHour * 2;
+        } else {
+          // Hold cleanly without rebalance churn to preserve net alpha over taker fees
+          nextAlloc = this.curAlloc;
+        }
+      }
+
+      if (this.useGuards) {
+        const rangeSpreadEst = ((h - l) / c) * 10_000 * 0.08 + this.extraSpreadBps;
+        const guard = evaluateSqueezeAndCrashGuard({
+          ret1,
+          ret3,
+          volRatio,
+          timeframe: this.tf,
+          isMicin: this.isMicin,
+          spreadBps: rangeSpreadEst,
+        });
+        if (guard.action === "PUMP_DUMP_KILL_SWITCH") {
+          this.guards.pumpDumpKill++;
+          nextAlloc = 0;
+          this.coolDownBars = Math.round(this.barsPerHour * 1.5);
+        } else if (guard.action === "FLASH_CRASH_GUARD") {
+          this.guards.flashCrash++;
+          if (guard.forceExitLong && nextAlloc > 0) nextAlloc = 0;
+          this.coolDownBars = Math.round(this.barsPerHour * 0.75);
+        } else if (guard.action === "SQUEEZE_CASCADE_BLOCK") {
+          this.guards.squeezeBlock++;
+          if (guard.forceExitLong && nextAlloc > 0) nextAlloc = 0;
+          if (guard.blockCounterTrendShort && nextAlloc < 0) nextAlloc = 0;
+        }
+
+        if (this.newsShield) {
+          if (newsWin.phase === "PRE_NEWS") {
+            if (!this.newsTrimmed && Math.abs(this.curAlloc) > 0.05) {
+              this.newsTrimmed = true;
+              this.guards.newsPreTrim++;
+              nextAlloc = this.curAlloc * 0.4;
+            } else {
+              nextAlloc = Math.min(Math.abs(nextAlloc), Math.abs(this.curAlloc)) * Math.sign(this.curAlloc);
+            }
+          } else if (newsWin.phase === "SHOCK") {
+            this.guards.newsShockPause++;
+            nextAlloc = this.curAlloc;
+          } else {
+            this.newsTrimmed = false;
+          }
+        }
+      }
     } else {
       const macroUp = this.emaFast > this.emaMid && this.emaMid >= this.emaSlow * 0.995;
       const trendUp = this.emaFast > this.emaMid && c > this.emaMid;
@@ -456,12 +601,15 @@ class StreamingTfEngine {
       if (macroUp && c > this.emaFast) {
         nextAlloc = targetCap;
       } else if (trendUp && sweep === "BULL_SWEEP") {
-        // Retain position on stop-hunt recovery wick instead of panic selling!
         nextAlloc = Math.max(this.curAlloc, targetCap * 0.65);
       } else if (trendDn) {
         nextAlloc = this.allowShort ? -targetCap * 0.5 : 0;
       } else if (this.curAlloc > 0 && c < this.emaMid - 1.5 * this.atr) {
-        // Close-confirmed ATR breakdown exit
+        nextAlloc = 0;
+      }
+
+      // Chandelier profit protection on swing timeframes
+      if (this.curAlloc > 0 && unrealPct > 0.12 && drawFromPeak > 0.095) {
         nextAlloc = 0;
       }
 
@@ -479,11 +627,11 @@ class StreamingTfEngine {
         if (guard.action === "PUMP_DUMP_KILL_SWITCH") {
           this.guards.pumpDumpKill++;
           nextAlloc = 0;
-          this.coolDownBars = this.tf === "1m" ? 45 : 8;
+          this.coolDownBars = 8;
         } else if (guard.action === "FLASH_CRASH_GUARD") {
           this.guards.flashCrash++;
           if (guard.forceExitLong && nextAlloc > 0) nextAlloc = 0;
-          this.coolDownBars = this.tf === "1m" ? 20 : 4;
+          this.coolDownBars = 4;
         } else if (guard.action === "SQUEEZE_CASCADE_BLOCK") {
           this.guards.squeezeBlock++;
           if (guard.forceExitLong && nextAlloc > 0) nextAlloc = 0;
@@ -492,13 +640,18 @@ class StreamingTfEngine {
 
         if (this.newsShield && this.tf !== "1d") {
           if (newsWin.phase === "PRE_NEWS") {
-            if (Math.abs(nextAlloc) > 0.4 * Math.abs(this.curAlloc) && Math.abs(this.curAlloc) > 0.05) {
+            if (!this.newsTrimmed && Math.abs(this.curAlloc) > 0.05) {
+              this.newsTrimmed = true;
               this.guards.newsPreTrim++;
+              nextAlloc = this.curAlloc * 0.4;
+            } else {
+              nextAlloc = Math.min(Math.abs(nextAlloc), Math.abs(this.curAlloc)) * Math.sign(this.curAlloc);
             }
-            nextAlloc = this.curAlloc * 0.4;
           } else if (newsWin.phase === "SHOCK") {
             this.guards.newsShockPause++;
             nextAlloc = this.curAlloc;
+          } else {
+            this.newsTrimmed = false;
           }
         }
       }
@@ -507,9 +660,7 @@ class StreamingTfEngine {
       if (Math.abs(this.curAlloc) > 0.01 && Math.abs(nextAlloc) > 0.01 && Math.abs(nextAlloc - this.curAlloc) < 0.14) {
         nextAlloc = this.curAlloc;
       }
-      // Cooldown cap after crash/pump-dump kill-switch
       if (this.coolDownBars > 0 && nextAlloc > 0.25) nextAlloc = 0.25;
-      // Only enter fresh on confirmed momentum
       if (this.curAlloc === 0 && nextAlloc > 0 && nextAlloc < 0.12) nextAlloc = 0;
     }
 
@@ -926,8 +1077,8 @@ async function main() {
     { sym: "SOLUSDT", label: "Solana", assetClass: "CRYPTO_MAJOR", res: sol1h, isMicin: false, isStable: false, feeBps: 6 },
     { sym: "DOGEUSDT", label: "Dogecoin", assetClass: "MEMECOIN_MICIN", res: doge1h, isMicin: true, isStable: false, feeBps: 10 },
     { sym: "PEPEUSDT", label: "Pepe", assetClass: "MEMECOIN_MICIN", res: pepe1h, isMicin: true, isStable: false, feeBps: 12 },
-    { sym: "EURUSDT", label: "EUR/USD Proxy", assetClass: "FOREX", res: eur1h, isMicin: false, isStable: false, feeBps: 4 },
-    { sym: "USDCUSDT", label: "USDC Peg", assetClass: "STABLECOIN", res: usdc1h, isMicin: false, isStable: true, feeBps: 2 },
+    { sym: "EURUSDT", label: "EUR/USD Proxy", assetClass: "FOREX", res: eur1h, isMicin: false, isStable: false, isForex: true, feeBps: 4 },
+    { sym: "USDCUSDT", label: "USDC Peg", assetClass: "STABLECOIN", res: usdc1h, isMicin: false, isStable: true, isForex: false, feeBps: 2 },
   ];
 
   const multiAssetSummary = [];
@@ -937,6 +1088,7 @@ async function main() {
       const eng = new StreamingTfEngine(tf, calendar, {
         isMicin: cfg.isMicin,
         isStable: cfg.isStable,
+        isForex: Boolean(cfg.isForex),
         baseFeeBps: cfg.feeBps,
         useGuards: true,
         newsShield: true,
