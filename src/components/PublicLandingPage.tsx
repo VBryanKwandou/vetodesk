@@ -23,6 +23,7 @@ import {
   Zap,
 } from "lucide-react";
 import { apiUrl } from "@/lib/api-client";
+import { useAppContext } from "@/components/AppContext";
 import type { WorkspaceTabId } from "@/components/ApolloHomeOverview";
 import type { ForwardTestSessionState } from "@/lib/forward-test/types";
 import type {
@@ -31,11 +32,6 @@ import type {
   Bot10YReport,
   MtfStressReport,
 } from "@/lib/strategy/types";
-
-export interface PublicLandingPageProps {
-  onOpenLogin: () => void;
-  onEnterPreview: (initialTab?: WorkspaceTabId, initialFilter?: string) => void;
-}
 
 interface ConnectivityVenue {
   id: string;
@@ -294,10 +290,8 @@ function DrawdownChartSvg({ points }: { points: DrawdownPoint[] }) {
   );
 }
 
-export function PublicLandingPage({
-  onOpenLogin,
-  onEnterPreview,
-}: PublicLandingPageProps) {
+export function PublicLandingPage() {
+  const { user, openLoginModal } = useAppContext();
   const [bot10y, setBot10y] = useState<Bot10YReport | null>(null);
   const [mtf, setMtf] = useState<MtfStressReport | null>(null);
   const [fwd, setFwd] = useState<ForwardTestSessionState | null>(null);
@@ -438,23 +432,32 @@ export function PublicLandingPage({
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <button
-              type="button"
-              onClick={() => onEnterPreview("HOME")}
+            <Link
+              href="/app"
               className="btn-primary inline-flex items-center gap-2 px-5 py-3 text-sm font-bold"
             >
               <Play className="h-4 w-4" aria-hidden="true" />
-              <span>Launch Live Terminal</span>
+              <span>{user ? "Open Trading Dashboard" : "Launch Live Terminal"}</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onOpenLogin}
-              className="btn-secondary inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold"
-            >
-              <Lock className="h-4 w-4" aria-hidden="true" />
-              <span>Operator Sign In</span>
-            </button>
+            </Link>
+            {user ? (
+              <Link
+                href="/exchanges"
+                className="btn-secondary inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold"
+              >
+                <KeyRound className="h-4 w-4" aria-hidden="true" />
+                <span>Manage Exchange APIs</span>
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={openLoginModal}
+                className="btn-secondary inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold"
+              >
+                <Lock className="h-4 w-4" aria-hidden="true" />
+                <span>Operator Sign In</span>
+              </button>
+            )}
           </div>
 
           <div
@@ -574,20 +577,18 @@ export function PublicLandingPage({
               </div>
 
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onEnterPreview("SPOT")}
-                  className="btn-secondary flex-1 py-2 font-mono text-xs font-semibold"
+                <Link
+                  href="/app?tab=SPOT"
+                  className="btn-secondary flex-1 py-2 text-center font-mono text-xs font-semibold"
                 >
-                  Open Spot Preview
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onEnterPreview("FUTURES")}
-                  className="btn-secondary flex-1 py-2 font-mono text-xs font-semibold"
+                  Open Spot Terminal
+                </Link>
+                <Link
+                  href="/app?tab=FUTURES"
+                  className="btn-secondary flex-1 py-2 text-center font-mono text-xs font-semibold"
                 >
-                  Open Futures Preview
-                </button>
+                  Open Futures Terminal
+                </Link>
               </div>
             </div>
           </div>
@@ -691,10 +692,9 @@ export function PublicLandingPage({
           {strategyCards.map((card) => {
             const Icon = card.icon;
             return (
-              <button
+              <Link
                 key={card.title}
-                type="button"
-                onClick={() => onEnterPreview(card.tab, card.filter)}
+                href={`/app?tab=${card.tab}&filter=${encodeURIComponent(card.filter)}`}
                 className="ledger-card group flex flex-col justify-between p-5 text-left transition-colors hover:border-[var(--action-primary)]"
               >
                 <div>
@@ -734,7 +734,7 @@ export function PublicLandingPage({
                     </span>
                   ))}
                 </div>
-              </button>
+              </Link>
             );
           })}
         </div>
@@ -906,14 +906,24 @@ export function PublicLandingPage({
               <span>Explore All 26 Venues</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
-            <button
-              type="button"
-              onClick={onOpenLogin}
-              className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 font-mono text-xs font-bold"
-            >
-              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Bind Exchange API</span>
-            </button>
+            {user ? (
+              <Link
+                href="/exchanges"
+                className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 font-mono text-xs font-bold"
+              >
+                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Manage Exchange APIs</span>
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={openLoginModal}
+                className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 font-mono text-xs font-bold"
+              >
+                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Bind Exchange API</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1061,22 +1071,31 @@ export function PublicLandingPage({
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => onEnterPreview("HOME")}
+              <Link
+                href="/app"
                 className="btn-primary inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold"
               >
                 <Play className="h-4 w-4" aria-hidden="true" />
-                <span>Launch Live Terminal</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenLogin}
-                className="btn-secondary inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold"
-              >
-                <Lock className="h-4 w-4" aria-hidden="true" />
-                <span>Operator Sign In</span>
-              </button>
+                <span>{user ? "Open Trading Dashboard" : "Launch Live Terminal"}</span>
+              </Link>
+              {user ? (
+                <Link
+                  href="/exchanges"
+                  className="btn-secondary inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold"
+                >
+                  <KeyRound className="h-4 w-4" aria-hidden="true" />
+                  <span>Manage Exchange APIs</span>
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openLoginModal}
+                  className="btn-secondary inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold"
+                >
+                  <Lock className="h-4 w-4" aria-hidden="true" />
+                  <span>Operator Sign In</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

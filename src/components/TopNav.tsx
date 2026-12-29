@@ -2,12 +2,15 @@
 
 import React from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Database, Globe, LogIn, LogOut, Moon, Sun } from "lucide-react";
 import { useAppContext } from "./AppContext";
 import { BrandMark } from "./BrandMark";
 import { LanguageCode } from "@/lib/i18n";
 
 export function TopNav() {
+  const pathname = usePathname();
+  const normalizedPath = (pathname || "/").replace(/\/+$/, "") || "/";
   const {
     lang,
     setLang,
@@ -18,6 +21,14 @@ export function TopNav() {
     logout,
     openLoginModal,
   } = useAppContext();
+
+  const navItems = [
+    { href: "/", label: "Landing" },
+    { href: "/app", label: "Terminal" },
+    { href: "/screener", label: "Screener" },
+    { href: "/exchanges", label: "Exchanges" },
+    { href: "/strategies", label: "Strategies" },
+  ];
 
   return (
     <header
@@ -43,27 +54,33 @@ export function TopNav() {
           </div>
         </Link>
 
-        {!user && (
-          <nav aria-label="Public navigation" className="hidden items-center gap-1 md:flex">
-            {[
-              { href: "/", label: "Overview" },
-              { href: "/screener", label: "Screener" },
-              { href: "/exchanges", label: "Exchanges" },
-              { href: "/strategies", label: "Strategies" },
-            ].map((item) => (
+        <nav aria-label="Primary navigation" className="hidden items-center gap-1 md:flex">
+          {navItems.map((item) => {
+            const active = normalizedPath === item.href;
+            return (
               <Link
                 key={item.href}
                 href={item.href}
-                className="rounded px-2.5 py-1.5 font-mono text-xs font-medium transition-colors hover:bg-[var(--bg-sunken)]"
-                style={{ color: "var(--ink-secondary)" }}
+                className="rounded px-2.5 py-1.5 font-mono text-xs transition-colors hover:bg-[var(--bg-sunken)]"
+                style={{
+                  backgroundColor: active ? "var(--bg-sunken)" : "transparent",
+                  color: active ? "var(--action-primary)" : "var(--ink-secondary)",
+                  fontWeight: active ? 700 : 500,
+                }}
               >
                 {item.label}
               </Link>
-            ))}
-          </nav>
-        )}
+            );
+          })}
+        </nav>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
+          <Link
+            href={normalizedPath === "/" ? "/app" : "/"}
+            className="btn-secondary inline-flex shrink-0 items-center whitespace-nowrap px-2 py-1 font-mono text-[10px] font-bold md:hidden"
+          >
+            {normalizedPath === "/" ? "App" : "Home"}
+          </Link>
           <span
             className="hidden items-center gap-1 rounded border px-2 py-1 font-mono text-[10px] font-semibold sm:inline-flex"
             style={{
@@ -94,7 +111,7 @@ export function TopNav() {
                 color: "var(--ink-primary)",
               }}
             >
-              <span className="max-w-[92px] truncate font-semibold sm:max-w-none">
+              <span className="max-w-[78px] truncate font-semibold sm:max-w-none">
                 {user.username}
               </span>
               <button
