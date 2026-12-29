@@ -4,6 +4,7 @@ import "./globals.css";
 import { AppProvider } from "@/components/AppContext";
 import { TopNav } from "@/components/TopNav";
 import { Footer } from "@/components/Footer";
+import { OperatorLoginModal } from "@/components/OperatorLoginGate";
 
 const spaceGrotesk = Space_Grotesk({
   subsets: ["latin"],
@@ -58,6 +59,7 @@ export default function RootLayout({
             {children}
           </main>
           <Footer />
+          <OperatorLoginModal />
         </AppProvider>
       </body>
     </html>

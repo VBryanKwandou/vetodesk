@@ -31,7 +31,6 @@ import type { StrategyAsset } from "@/lib/strategy/ohlcv";
 import { Aperture500Section } from "@/components/Aperture500Section";
 import { VenueTrialSection } from "@/components/VenueTrialSection";
 import { Bot10YSection } from "@/components/Bot10YSection";
-import { OperatorLoginGate } from "@/components/OperatorLoginGate";
 
 function EquityChart({
   points,
@@ -769,9 +768,5 @@ function StrategiesPageInner() {
 
 
 export default function StrategiesPage() {
-  return (
-    <OperatorLoginGate>
-      <StrategiesPageInner />
-    </OperatorLoginGate>
-  );
+  return <StrategiesPageInner />;
 }

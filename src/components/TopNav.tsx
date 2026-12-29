@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { Database, Globe, LogOut, Moon, Sun } from "lucide-react";
+import { Database, Globe, LogIn, LogOut, Moon, Sun } from "lucide-react";
 import { useAppContext } from "./AppContext";
 import { BrandMark } from "./BrandMark";
 import { LanguageCode } from "@/lib/i18n";
@@ -16,6 +16,7 @@ export function TopNav() {
     user,
     neonHealth,
     logout,
+    openLoginModal,
   } = useAppContext();
 
   return (
@@ -42,6 +43,26 @@ export function TopNav() {
           </div>
         </Link>
 
+        {!user && (
+          <nav aria-label="Public navigation" className="hidden items-center gap-1 md:flex">
+            {[
+              { href: "/", label: "Overview" },
+              { href: "/screener", label: "Screener" },
+              { href: "/exchanges", label: "Exchanges" },
+              { href: "/strategies", label: "Strategies" },
+            ].map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="rounded px-2.5 py-1.5 font-mono text-xs font-medium transition-colors hover:bg-[var(--bg-sunken)]"
+                style={{ color: "var(--ink-secondary)" }}
+              >
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+        )}
+
         <div className="flex items-center gap-1.5 sm:gap-2">
           <span
             className="hidden items-center gap-1 rounded border px-2 py-1 font-mono text-[10px] font-semibold sm:inline-flex"
@@ -64,7 +85,7 @@ export function TopNav() {
             <span>{neonHealth.neonConnected ? "NEON LIVE" : "NEON"}</span>
           </span>
 
-          {user && (
+          {user ? (
             <div
               className="inline-flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[10px] sm:text-[11px]"
               style={{
@@ -87,6 +108,15 @@ export function TopNav() {
                 <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
+          ) : (
+            <button
+              type="button"
+              onClick={openLoginModal}
+              className="btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 font-mono text-xs font-bold"
+            >
+              <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Sign In</span>
+            </button>
           )}
 
           <div

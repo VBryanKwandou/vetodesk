@@ -43,6 +43,9 @@ interface AppContextValue {
   user: OperatorUser | null;
   token: string | null;
   authLoading: boolean;
+  loginModalOpen: boolean;
+  openLoginModal: () => void;
+  closeLoginModal: () => void;
   neonHealth: NeonHealthState;
   refreshNeonHealth: () => Promise<void>;
   login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
@@ -60,6 +63,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<OperatorUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [neonHealth, setNeonHealth] = useState<NeonHealthState>({
     neonConnected: false,
     dbName: null,
@@ -171,6 +175,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         window.localStorage.setItem(SESSION_STORAGE_KEY, res.data.token);
         setToken(res.data.token);
         setUser(res.data.user);
+        setLoginModalOpen(false);
         refreshNeonHealth();
         return { ok: true };
       } catch (err) {
@@ -212,6 +217,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     user,
     token,
     authLoading,
+    loginModalOpen,
+    openLoginModal: () => setLoginModalOpen(true),
+    closeLoginModal: () => setLoginModalOpen(false),
     neonHealth,
     refreshNeonHealth,
     login,

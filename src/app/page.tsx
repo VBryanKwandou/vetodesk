@@ -24,7 +24,7 @@ import { ApolloLogsView } from "@/components/ApolloLogsView";
 import { ExchangeApiHub } from "@/components/ExchangeApiHub";
 import { ForwardTestSection } from "@/components/ForwardTestSection";
 import { OperatorAccountPanel } from "@/components/OperatorAccountPanel";
-import { OperatorLoginGate } from "@/components/OperatorLoginGate";
+import { PublicLandingPage } from "@/components/PublicLandingPage";
 import { RealtimeBotScreener } from "@/components/RealtimeBotScreener";
 
 type ActiveSubView =
@@ -53,11 +53,23 @@ const SUBVIEW_TITLES: Record<HomeShortcutTarget, string> = {
   STRATEGY: "Bot Strategy Hub",
 };
 
-function ApolloDashboardContent() {
+function ApolloDashboardContent({
+  isPreview = false,
+  initialTab = "HOME",
+  initialFilter = "ALL",
+  onExitPreview,
+  onOpenLogin,
+}: {
+  isPreview?: boolean;
+  initialTab?: WorkspaceTabId;
+  initialFilter?: string;
+  onExitPreview?: () => void;
+  onOpenLogin?: () => void;
+}) {
   const { user, neonHealth } = useAppContext();
-  const [activeTab, setActiveTab] = useState<WorkspaceTabId>("HOME");
+  const [activeTab, setActiveTab] = useState<WorkspaceTabId>(initialTab);
   const [subView, setSubView] = useState<ActiveSubView>(null);
-  const [posFilter, setPosFilter] = useState<string>("ALL");
+  const [posFilter, setPosFilter] = useState<string>(initialFilter);
 
   const handleSelectTab = (tab: WorkspaceTabId) => {
     setSubView(null);
@@ -96,6 +108,38 @@ function ApolloDashboardContent() {
 
   return (
     <div className="mx-auto max-w-7xl px-3 pt-4 pb-24 sm:px-6 md:pb-10">
+      {/* Live Read-Only Preview Banner (Unauthenticated Visitors) */}
+      {isPreview && (
+        <div
+          className="ledger-card mb-4 flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+          style={{ borderColor: "var(--action-primary)" }}
+        >
+          <span className="font-mono text-[11px]" style={{ color: "var(--ink-secondary)" }}>
+            LIVE PREVIEW MODE · Read-only live cloud data &amp; backtests. Sign in to save API keys or bots.
+          </span>
+          <div className="flex items-center gap-2">
+            {onExitPreview && (
+              <button
+                type="button"
+                onClick={onExitPreview}
+                className="btn-secondary px-3 py-1 font-mono text-[11px]"
+              >
+                Back to Landing
+              </button>
+            )}
+            {onOpenLogin && (
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="btn-primary px-3 py-1 font-mono text-[11px] font-bold"
+              >
+                Sign In
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Desktop ApolloBot 5-Tab Workspace Strip */}
       <div
         className="mb-5 hidden items-center justify-between gap-4 border-b pb-3 md:flex"
@@ -127,7 +171,7 @@ function ApolloDashboardContent() {
         </div>
 
         <span className="font-mono text-[10px]" style={{ color: "var(--ink-muted)" }}>
-          {user?.username} {"|"} Neon:{" "}
+          {user?.username ?? "Preview Mode"} {"|"} Neon:{" "}
           {neonHealth.neonConnected ? `LIVE (${neonHealth.latencyMs ?? "-"}ms)` : "SYNC"} {"|"}{" "}
           7x24 Cloud &lt;= 1% CF {"|"} Vercel 0.000s
         </span>
@@ -234,9 +278,38 @@ function ApolloDashboardContent() {
 }
 
 export default function OverviewPage() {
+  const { user, openLoginModal } = useAppContext();
+  const [previewMode, setPreviewMode] = useState(false);
+  const [previewInitialTab, setPreviewInitialTab] = useState<WorkspaceTabId>("HOME");
+  const [previewInitialFilter, setPreviewInitialFilter] = useState<string>("ALL");
+
+  if (user) {
+    return <ApolloDashboardContent />;
+  }
+
+  if (previewMode) {
+    return (
+      <ApolloDashboardContent
+        isPreview
+        initialTab={previewInitialTab}
+        initialFilter={previewInitialFilter}
+        onExitPreview={() => setPreviewMode(false)}
+        onOpenLogin={openLoginModal}
+      />
+    );
+  }
+
   return (
-    <OperatorLoginGate>
-      <ApolloDashboardContent />
-    </OperatorLoginGate>
+    <PublicLandingPage
+      onOpenLogin={openLoginModal}
+      onEnterPreview={(tab = "HOME", filter = "ALL") => {
+        setPreviewInitialTab(tab);
+        setPreviewInitialFilter(filter);
+        setPreviewMode(true);
+        if (typeof window !== "undefined") {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      }}
+    />
   );
 }

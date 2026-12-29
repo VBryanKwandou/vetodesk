@@ -35,6 +35,7 @@ export function OperatorAccountPanel({
     lang,
     setLang,
     logout,
+    openLoginModal,
   } = useAppContext();
 
   const go = (target: HomeShortcutTarget) => {
@@ -59,15 +60,15 @@ export function OperatorAccountPanel({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="font-display text-lg font-bold">{user?.username ?? "Operator"}</h2>
+              <h2 className="font-display text-lg font-bold">{user?.username ?? "Guest Preview"}</h2>
               <span
                 className="rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase"
                 style={{
-                  backgroundColor: "var(--data-cleared-bg)",
-                  color: "var(--data-cleared)",
+                  backgroundColor: user ? "var(--data-cleared-bg)" : "var(--data-challenged-bg)",
+                  color: user ? "var(--data-cleared)" : "var(--data-challenged)",
                 }}
               >
-                CLOUD VIP
+                {user ? "CLOUD VIP" : "READ-ONLY DEMO"}
               </span>
             </div>
             <p className="font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
@@ -252,19 +253,32 @@ export function OperatorAccountPanel({
           <span>PBKDF2-HMAC-SHA256 (100k) · AES-256-GCM API Vault · SHA-256 Sessions</span>
         </div>
 
-        {/* Sign Out */}
-        <button
-          type="button"
-          onClick={logout}
-          className="flex w-full items-center justify-center gap-2 px-4 py-3.5 font-mono text-xs font-bold transition-colors hover:opacity-85"
-          style={{
-            backgroundColor: "var(--data-rejected-bg)",
-            color: "var(--data-rejected)",
-          }}
-        >
-          <LogOut className="h-4 w-4" aria-hidden="true" />
-          <span>Sign Out</span>
-        </button>
+        {/* Sign Out / Sign In */}
+        {user ? (
+          <button
+            type="button"
+            onClick={logout}
+            className="flex w-full items-center justify-center gap-2 px-4 py-3.5 font-mono text-xs font-bold transition-colors hover:opacity-85"
+            style={{
+              backgroundColor: "var(--data-rejected-bg)",
+              color: "var(--data-rejected)",
+            }}
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            <span>Sign Out</span>
+          </button>
+        ) : (
+          <div className="p-4">
+            <button
+              type="button"
+              onClick={openLoginModal}
+              className="btn-primary flex w-full items-center justify-center gap-2 px-4 py-3 font-mono text-xs font-bold"
+            >
+              <KeyRound className="h-4 w-4" aria-hidden="true" />
+              <span>Sign In to Operator Account</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

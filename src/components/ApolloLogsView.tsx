@@ -52,7 +52,7 @@ function actionLabel(t: ForwardTradeRecord): { text: string; isBuy: boolean } {
 }
 
 export function ApolloLogsView() {
-  const { token } = useAppContext();
+  const { token, openLoginModal } = useAppContext();
   const [filter, setFilter] = useState<"ALL" | "SPOT_LP" | "ARB" | "ACCOUNT">("ALL");
   const [trades, setTrades] = useState<ForwardTradeRecord[]>([]);
   const [events, setEvents] = useState<AuditEventRow[]>([]);
@@ -83,6 +83,7 @@ export function ApolloLogsView() {
   const handleLiveTick = async () => {
     if (!token) {
       setNotice("Sign in first to record a live cloud tick.");
+      openLoginModal();
       return;
     }
     setBusy("TICK");

@@ -78,7 +78,7 @@ export function ApolloPositionsView({
   onOpenApiHub: () => void;
   onOpenBacktest: (req: BacktestRequest) => void;
 }) {
-  const { token } = useAppContext();
+  const { token, openLoginModal } = useAppContext();
   const [hideAssets, setHideAssets] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState(initialFilter);
@@ -386,7 +386,13 @@ export function ApolloPositionsView({
             <span>Positions</span>
             <button
               type="button"
-              onClick={() => setCreateOpen(true)}
+              onClick={() => {
+                if (!token) {
+                  openLoginModal();
+                  return;
+                }
+                setCreateOpen(true);
+              }}
               aria-label="Create bot settings"
             >
               <Settings className="h-3.5 w-3.5" />
@@ -455,7 +461,13 @@ export function ApolloPositionsView({
 
         <button
           type="button"
-          onClick={() => setCreateOpen(true)}
+          onClick={() => {
+            if (!token) {
+              openLoginModal();
+              return;
+            }
+            setCreateOpen(true);
+          }}
           className="btn-primary inline-flex shrink-0 items-center justify-center gap-1.5 px-4 py-2 font-mono text-xs font-bold"
         >
           <Plus className="h-3.5 w-3.5" />

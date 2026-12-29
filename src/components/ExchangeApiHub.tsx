@@ -144,7 +144,7 @@ function fmtSamplePrice(price: number | null, quote: string): string {
 }
 
 export function ExchangeApiHub() {
-  const { token, refreshNeonHealth } = useAppContext();
+  const { token, refreshNeonHealth, openLoginModal } = useAppContext();
 
   const [conn, setConn] = useState<ConnectivityReport | null>(null);
   const [connLoading, setConnLoading] = useState(true);
@@ -255,6 +255,10 @@ export function ExchangeApiHub() {
   }, [catFilter, search, apolloOnly]);
 
   const openBindModal = (spec: ExchangeSpec) => {
+    if (!token) {
+      openLoginModal();
+      return;
+    }
     setModalExchange(spec);
     setBindMode(spec.privateVerifySupported ? "AUTHENTICATED_API_KEY" : "PUBLIC_LIVE_FEED");
     setBindLabel(`${spec.name} Desk Connection`);
@@ -468,6 +472,10 @@ export function ExchangeApiHub() {
           <button
             type="button"
             onClick={() => {
+              if (!token) {
+                openLoginModal();
+                return;
+              }
               setDeployMsg(null);
               setDeployOpen(true);
             }}
@@ -811,7 +819,16 @@ export function ExchangeApiHub() {
               {bindings.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-6 text-center" style={{ color: "var(--ink-muted)" }}>
-                    No exchange bindings yet. Click &quot;Bind API&quot; on any venue above to connect live API keys or public market feeds.
+                    {token ? (
+                      <>No exchange bindings yet. Click &quot;Bind API&quot; on any venue above to connect live API keys or public market feeds.</>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-center gap-3">
+                        <span>Read-only public view. Sign in to view or bind encrypted API keys in Neon Postgres.</span>
+                        <button type="button" onClick={openLoginModal} className="btn-primary px-3 py-1 font-mono text-[11px] font-bold">
+                          Sign In
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -887,7 +904,13 @@ export function ExchangeApiHub() {
           </div>
           <button
             type="button"
-            onClick={() => setDeployOpen(true)}
+            onClick={() => {
+              if (!token) {
+                openLoginModal();
+                return;
+              }
+              setDeployOpen(true);
+            }}
             className="btn-secondary inline-flex items-center gap-1 px-2.5 py-1 font-mono text-[11px]"
           >
             <Plus className="h-3 w-3" />
@@ -916,7 +939,16 @@ export function ExchangeApiHub() {
               {bots.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-6 text-center" style={{ color: "var(--ink-muted)" }}>
-                    No bot deployments found.
+                    {token ? (
+                      "No bot deployments found."
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-center gap-3">
+                        <span>Read-only public view. Sign in to view or deploy cloud bots in Neon Postgres.</span>
+                        <button type="button" onClick={openLoginModal} className="btn-primary px-3 py-1 font-mono text-[11px] font-bold">
+                          Sign In
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ) : (

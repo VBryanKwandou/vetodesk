@@ -180,7 +180,7 @@ function ForwardEquitySvg({
 }
 
 export function ForwardTestSection({ liveTick }: { liveTick: LiveScreenerTick | null }) {
-  const { token, user } = useAppContext();
+  const { token, user, openLoginModal } = useAppContext();
   const [session, setSession] = useState<ForwardTestSessionState | null>(null);
   const [stateSource, setStateSource] = useState<string>("static-cdn");
   const [loading, setLoading] = useState(true);
@@ -245,6 +245,7 @@ export function ForwardTestSection({ liveTick }: { liveTick: LiveScreenerTick | 
   const handleRecordLiveTick = async () => {
     if (!token) {
       setNotice({ tone: "err", text: "Operator sign-in required to persist a live tick to Neon." });
+      openLoginModal();
       return;
     }
     setBusy("TICK");
@@ -282,6 +283,7 @@ export function ForwardTestSection({ liveTick }: { liveTick: LiveScreenerTick | 
   const handleResetDemo = async () => {
     if (!token) {
       setNotice({ tone: "err", text: "Operator sign-in required to reset the demo session." });
+      openLoginModal();
       return;
     }
     setBusy("RESET");
