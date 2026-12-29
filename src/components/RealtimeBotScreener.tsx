@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { apiUrl } from "@/lib/api-client";
+import { MtfStressSection } from "@/components/MtfStressSection";
 import {
   fetchDirectLiveScreenerTick,
   type LiveScreenerTick,
@@ -188,7 +189,7 @@ export function RealtimeBotScreener() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [mode, setMode] = useState<Bot10YMode>("SPOT_1X_VETODESK");
-  const [activeTab, setActiveTab] = useState<"MULTI_10Y" | "APERTURE_500" | "SUMMARY">("MULTI_10Y");
+  const [activeTab, setActiveTab] = useState<"MULTI_10Y" | "MTF_STRESS" | "APERTURE_500" | "SUMMARY">("MULTI_10Y");
   const [classFilter, setClassFilter] = useState<Bot10YAssetClass | "ALL">("ALL");
   const [sortKey, setSortKey] = useState<"RETURN" | "SHARPE" | "DD" | "LIVE">("RETURN");
   const [search, setSearch] = useState("");
@@ -674,6 +675,7 @@ export function RealtimeBotScreener() {
         <div className="flex flex-wrap items-center gap-2">
           {[
             { id: "MULTI_10Y", label: "Real-Time 25-Pair Screener (10Y)" },
+            { id: "MTF_STRESS", label: "Multi-TF 9.3Y (1m..1d) & Stress Tests" },
             { id: "APERTURE_500", label: "500-Strategy Aperture Screener (15 Methods)" },
             { id: "SUMMARY", label: "Super-Complete Trade Summary Matrix" },
           ].map((tab) => {
@@ -1184,6 +1186,9 @@ export function RealtimeBotScreener() {
           </div>
         </div>
       )}
+      {/* Tab: Multi-TF 9.3Y (1m..1d) & Adversarial Stress Tests */}
+      {activeTab === "MTF_STRESS" && <MtfStressSection />}
+
     </div>
   );
 }

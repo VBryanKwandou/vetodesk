@@ -44,6 +44,7 @@ import { INITIAL_DEVNET_PROOF, OPERATOR_POLICY } from "./seed-data";
 import aperture500Data from "./aperture-500-data.json";
 import venueTrialData from "./venue-trial-data.json";
 import bot10yData from "./bot-10y-data.json";
+import mtfStressData from "./mtf-stress-data.json";
 import type {
   Aperture500Report,
   Bot10YReport,
@@ -1701,6 +1702,20 @@ const worker = {
           200,
           cfColo,
           "public, max-age=30, s-maxage=120"
+        );
+      }
+
+      if (path === "/api/bot/mtf-stress" && request.method === "GET") {
+        return jsonResponse(
+          {
+            ...(mtfStressData as Record<string, unknown>),
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo,
+          "public, max-age=60, s-maxage=300"
         );
       }
 

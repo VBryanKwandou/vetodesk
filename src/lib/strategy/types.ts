@@ -551,3 +551,130 @@ export interface Bot10YReport {
   cfColo?: string;
   vercelCpuSeconds?: number;
 }
+
+
+export type StressCategory =
+  | "FLASH_CRASH_BLACK_SWAN"
+  | "LIQUIDITY_SWEEP"
+  | "LONG_SHORT_SQUEEZE"
+  | "PUMP_AND_DUMP"
+  | "BIG_NEWS_NFP_CPI_FOMC";
+
+export interface MtfCurvePoint {
+  date: string;
+  strategyEq: number;
+  buyHoldEq: number;
+  strategyDdPct: number;
+  buyHoldDdPct: number;
+}
+
+export interface MtfTimeframeResult {
+  timeframe: StrategyTimeframe;
+  barsAnalyzed: number;
+  startDate: string;
+  endDate: string;
+  yearsCovered: number;
+  startingUsd: number;
+  endingStrategyUsd: number;
+  endingBuyHoldUsd: number;
+  netReturnPct: number;
+  cagrPct: number;
+  buyHoldReturnPct: number;
+  maxDrawdownPct: number;
+  buyHoldMaxDrawdownPct: number;
+  sharpeRatio: number;
+  sortinoRatio: number;
+  calmarRatio: number;
+  winRatePct: number;
+  profitFactor: number;
+  tradeCount: number;
+  feeAndSlippageDragPct: number;
+  guardsTriggeredCount: number;
+  guardsBreakdown: {
+    flashCrash: number;
+    squeezeBlock: number;
+    pumpDumpKill: number;
+    sweepDetected: number;
+    sweepAvoidedStop: number;
+    newsPreTrim: number;
+    newsShockPause: number;
+  };
+  monthlyCurve: MtfCurvePoint[];
+}
+
+export interface MtfMultiAssetRow {
+  sym: string;
+  label: string;
+  assetClass: string;
+  timeframe: string;
+  barsAnalyzed: number;
+  startDate: string;
+  endDate: string;
+  yearsCovered: number;
+  netReturnPct: number;
+  buyHoldReturnPct: number;
+  maxDrawdownPct: number;
+  buyHoldMaxDrawdownPct: number;
+  sharpeRatio: number;
+  guardsTriggeredCount: number;
+}
+
+export interface StressOutcomeMetrics {
+  returnPct: number;
+  maxDrawdownPct: number;
+  endingUsd: number;
+  guardsTriggered: number;
+  survived: boolean;
+  liquidated: boolean;
+}
+
+export interface StressTestRow {
+  id: string;
+  category: StressCategory;
+  title: string;
+  asset: string;
+  source: string;
+  barsTested: number;
+  buyHoldReturnPct: number;
+  baseline: StressOutcomeMetrics;
+  protected: StressOutcomeMetrics;
+  ddSavedPct: number;
+  verdict: "PASS" | "WARN";
+}
+
+export interface NewsWindowMatrixRow {
+  eventType: "NFP" | "CPI" | "FOMC";
+  phase: "PRE_NEWS" | "SHOCK" | "POST_NEWS";
+  windowLabel: string;
+  barsAnalyzed: number;
+  avgBarVolatilityBps: number;
+  baselineAvgReturnBpsPerBar: number;
+  shieldAvgReturnBpsPerBar: number;
+  shieldAction: string;
+  volatilityReductionPct: number;
+}
+
+export interface MtfStressReport {
+  metadata: {
+    archiveSource: string;
+    primaryAsset: string;
+    btcMonthsLoaded: number;
+    totalBtc1mBars: number;
+    startDate: string;
+    endDate: string;
+    yearsCovered: number;
+    newsEventsInCalendar: number;
+    newsBarsAnalyzedBtc1m: number;
+    eurNewsShockBarsChecked: Record<string, number>;
+    totalStressScenarios: number;
+    passedStressScenarios: number;
+    computeTimeMs: number;
+    vercelComputePct: number;
+    generatedAt: string;
+    proofHash: string;
+  };
+  timeframes: MtfTimeframeResult[];
+  multiAssetSummary: MtfMultiAssetRow[];
+  stressTests: StressTestRow[];
+  newsMatrix: NewsWindowMatrixRow[];
+}

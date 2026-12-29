@@ -4,7 +4,12 @@ import path from "node:path";
 const ROOT = process.cwd();
 const SRC_DIR = path.join(ROOT, "cloudflare-worker", "src");
 const OUT_DIR = path.join(ROOT, "public", "data");
-const FILES = ["bot-10y-data.json", "aperture-500-data.json", "venue-trial-data.json"];
+const FILES = [
+  "bot-10y-data.json",
+  "aperture-500-data.json",
+  "venue-trial-data.json",
+  "mtf-stress-data.json",
+];
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
 for (const name of FILES) {
