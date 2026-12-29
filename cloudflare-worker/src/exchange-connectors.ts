@@ -263,7 +263,7 @@ const PUBLIC_PROBES: PublicProbeDef[] = [
       const btc = rows.find((r) => r.pair === "btc/idr");
       return Number(btc?.latestPrice) || null;
     },
-    note: "IDR reference feed via Pintu Indonesia; Ajaib signal & manual Take Over mode",
+    note: "IDR reference feed via Pintu Indonesia; Ajaib signal & manual confirmation mode",
   },
   {
     id: "hyperliquid",
@@ -486,8 +486,11 @@ export interface CredentialVerifyResult {
 export async function verifyExchangeCredentialsLive(
   exchangeId: string,
   creds: { apiKey?: string; apiSecret?: string; passphrase?: string },
-  authMode: "PUBLIC_LIVE_FEED" | "AUTHENTICATED_API_KEY"
+  authMode: "PUBLIC_LIVE_FEED" | "AUTHENTICATED_API_KEY",
+  environment: "MAINNET" | "TESTNET" = "MAINNET"
 ): Promise<CredentialVerifyResult> {
+  const isTestnet = environment === "TESTNET";
+  const envTag = isTestnet ? " [TESTNET/DEMO]" : "";
   const spec = EXCHANGE_BY_ID.get(exchangeId);
   if (!spec) {
     return {
@@ -620,7 +623,7 @@ export async function verifyExchangeCredentialsLive(
   try {
     switch (exchangeId) {
       case "binance": {
-        const host = "api.binance.com";
+        const host = isTestnet ? "testnet.binance.vision" : "api.binance.com";
         const ts = Date.now();
         const qs = `timestamp=${ts}&recvWindow=5000`;
         const sig = await hmacHex("SHA-256", apiSecret, qs);
@@ -631,9 +634,9 @@ export async function verifyExchangeCredentialsLive(
         const body = (await r.json().catch(() => ({}))) as { code?: number; msg?: string; balances?: Array<{ asset: string; free: string }> };
         if (r.ok && Array.isArray(body.balances)) {
           const usdt = Number(body.balances.find((b) => b.asset === "USDT")?.free || 0);
-          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(usdt, 2), exchangeCode: "OK", message: `Binance signed account verified (${body.balances.length} asset slots).`, latencyMs: Date.now() - t0, endpointHost: host };
+          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(usdt, 2), exchangeCode: "OK", message: `Binance${envTag} signed account verified (${body.balances.length} asset slots).`, latencyMs: Date.now() - t0, endpointHost: host };
         }
-        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: String(body.code ?? r.status), message: body.msg || `Binance rejected HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
+        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: String(body.code ?? r.status), message: body.msg || `Binance${envTag} rejected HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
       }
 
       case "okx": {
@@ -641,19 +644,26 @@ export async function verifyExchangeCredentialsLive(
         const path = "/api/v5/account/balance";
         const ts = new Date().toISOString();
         const sig = await hmacBase64("SHA-256", apiSecret, `${ts}GET${path}`);
+        const okxHeaders: Record<string, string> = {
+          "OK-ACCESS-KEY": apiKey,
+          "OK-ACCESS-SIGN": sig,
+          "OK-ACCESS-TIMESTAMP": ts,
+          "OK-ACCESS-PASSPHRASE": passphrase,
+        };
+        if (isTestnet) okxHeaders["x-simulated-trading"] = "1";
         const r = await fetch(`https://${host}${path}`, {
-          headers: { "OK-ACCESS-KEY": apiKey, "OK-ACCESS-SIGN": sig, "OK-ACCESS-TIMESTAMP": ts, "OK-ACCESS-PASSPHRASE": passphrase },
+          headers: okxHeaders,
           signal: AbortSignal.timeout(7000),
         });
         const body = (await r.json().catch(() => ({}))) as { code?: string; msg?: string; data?: Array<{ totalEq?: string }> };
         if (r.ok && body.code === "0") {
-          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(Number(body.data?.[0]?.totalEq || 0), 2), exchangeCode: "0", message: "OKX v5 account verified live.", latencyMs: Date.now() - t0, endpointHost: host };
+          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(Number(body.data?.[0]?.totalEq || 0), 2), exchangeCode: "0", message: `OKX v5${envTag} account verified live.`, latencyMs: Date.now() - t0, endpointHost: host };
         }
-        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: body.code || String(r.status), message: body.msg || `OKX rejected HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
+        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: body.code || String(r.status), message: body.msg || `OKX${envTag} rejected HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
       }
 
       case "bybit": {
-        const host = "api.bybit.com";
+        const host = isTestnet ? "api-demo.bybit.com" : "api.bybit.com";
         const ts = String(Date.now());
         const recv = "5000";
         const qs = "accountType=UNIFIED";
@@ -664,9 +674,9 @@ export async function verifyExchangeCredentialsLive(
         });
         const body = (await r.json().catch(() => ({}))) as { retCode?: number; retMsg?: string; result?: { list?: Array<{ totalEquity?: string }> } };
         if (r.ok && body.retCode === 0) {
-          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(Number(body.result?.list?.[0]?.totalEquity || 0), 2), exchangeCode: "0", message: "Bybit v5 Unified wallet verified live.", latencyMs: Date.now() - t0, endpointHost: host };
+          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(Number(body.result?.list?.[0]?.totalEquity || 0), 2), exchangeCode: "0", message: `Bybit v5${envTag} Unified wallet verified live.`, latencyMs: Date.now() - t0, endpointHost: host };
         }
-        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: String(body.retCode ?? r.status), message: body.retMsg || `Bybit rejected HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
+        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: String(body.retCode ?? r.status), message: body.retMsg || `Bybit${envTag} rejected HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
       }
 
       case "bitget": {
@@ -674,20 +684,27 @@ export async function verifyExchangeCredentialsLive(
         const path = "/api/v2/spot/account/assets";
         const ts = String(Date.now());
         const sig = await hmacBase64("SHA-256", apiSecret, `${ts}GET${path}`);
+        const bgHeaders: Record<string, string> = {
+          "ACCESS-KEY": apiKey,
+          "ACCESS-SIGN": sig,
+          "ACCESS-TIMESTAMP": ts,
+          "ACCESS-PASSPHRASE": passphrase,
+        };
+        if (isTestnet) bgHeaders.paptrading = "1";
         const r = await fetch(`https://${host}${path}`, {
-          headers: { "ACCESS-KEY": apiKey, "ACCESS-SIGN": sig, "ACCESS-TIMESTAMP": ts, "ACCESS-PASSPHRASE": passphrase },
+          headers: bgHeaders,
           signal: AbortSignal.timeout(7000),
         });
         const body = (await r.json().catch(() => ({}))) as { code?: string; msg?: string; data?: Array<{ coin?: string; available?: string }> };
         if (r.ok && body.code === "00000") {
           const usdt = Number(body.data?.find((a) => a.coin === "USDT")?.available || 0);
-          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(usdt, 2), exchangeCode: "00000", message: "Bitget v2 spot assets verified live.", latencyMs: Date.now() - t0, endpointHost: host };
+          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(usdt, 2), exchangeCode: "00000", message: `Bitget v2${envTag} spot assets verified live.`, latencyMs: Date.now() - t0, endpointHost: host };
         }
-        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: body.code || String(r.status), message: body.msg || `Bitget rejected HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
+        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: body.code || String(r.status), message: body.msg || `Bitget${envTag} rejected HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
       }
 
       case "gateio": {
-        const host = "api.gateio.ws";
+        const host = isTestnet ? "fx-api-testnet.gateio.ws" : "api.gateio.ws";
         const path = "/api/v4/spot/accounts";
         const ts = String(Math.floor(Date.now() / 1000));
         const bodyHash = await sha256HexStr("");
@@ -699,10 +716,10 @@ export async function verifyExchangeCredentialsLive(
         const body = (await r.json().catch(() => ({}))) as Array<{ currency?: string; available?: string }> | { label?: string; message?: string };
         if (r.ok && Array.isArray(body)) {
           const usdt = Number(body.find((a) => a.currency === "USDT")?.available || 0);
-          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(usdt, 2), exchangeCode: "OK", message: "Gate.io v4 spot accounts verified live.", latencyMs: Date.now() - t0, endpointHost: host };
+          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(usdt, 2), exchangeCode: "OK", message: `Gate.io v4${envTag} spot accounts verified live.`, latencyMs: Date.now() - t0, endpointHost: host };
         }
         const err = body as { label?: string; message?: string };
-        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: err.label || String(r.status), message: err.message || `Gate.io rejected HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
+        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: err.label || String(r.status), message: err.message || `Gate.io${envTag} rejected HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
       }
 
       case "kucoin": {
@@ -900,7 +917,7 @@ export async function verifyExchangeCredentialsLive(
       }
 
       case "hyperliquid": {
-        const host = "api.hyperliquid.xyz";
+        const host = isTestnet ? "api.hyperliquid-testnet.xyz" : "api.hyperliquid.xyz";
         if (!/^0x[0-9a-fA-F]{40}$/.test(apiKey)) {
           return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: "INVALID_EVM_ADDRESS", message: "Enter a valid public 0x EVM wallet address (42 chars).", latencyMs: 0, endpointHost: host };
         }
@@ -913,15 +930,15 @@ export async function verifyExchangeCredentialsLive(
         const body = (await r.json().catch(() => ({}))) as { marginSummary?: { accountValue?: string } };
         if (r.ok && body.marginSummary) {
           const val = Number(body.marginSummary.accountValue || 0);
-          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(val, 2), exchangeCode: "OK", message: `Hyperliquid wallet verified (account value $${roundN(val, 2)}).`, latencyMs: Date.now() - t0, endpointHost: host };
+          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: roundN(val, 2), exchangeCode: "OK", message: `Hyperliquid${envTag} wallet verified (account value $${roundN(val, 2)}).`, latencyMs: Date.now() - t0, endpointHost: host };
         }
-        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: `HTTP_${r.status}`, message: `Hyperliquid returned HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
+        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: `HTTP_${r.status}`, message: `Hyperliquid${envTag} returned HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
       }
 
       case "jupiter_dex":
       case "meteora_dlmm":
       case "raydium_orca": {
-        const host = "api.mainnet-beta.solana.com";
+        const host = isTestnet ? "api.devnet.solana.com" : "api.mainnet-beta.solana.com";
         if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(apiKey)) {
           return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: "INVALID_SOL_ADDRESS", message: "Enter a valid public Solana base58 address (32-44 chars).", latencyMs: 0, endpointHost: host };
         }
@@ -934,9 +951,9 @@ export async function verifyExchangeCredentialsLive(
         const body = (await r.json().catch(() => ({}))) as { result?: { value?: number }; error?: { message?: string } };
         if (r.ok && body.result && typeof body.result.value === "number") {
           const sol = body.result.value / 1e9;
-          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: null, exchangeCode: "OK", message: `Solana public wallet verified (${roundN(sol, 4)} SOL on mainnet).`, latencyMs: Date.now() - t0, endpointHost: host };
+          return { verified: true, status: "VERIFIED_LIVE", balanceUsd: null, exchangeCode: "OK", message: `Solana${envTag} public wallet verified (${roundN(sol, 4)} SOL on ${isTestnet ? "devnet" : "mainnet"}).`, latencyMs: Date.now() - t0, endpointHost: host };
         }
-        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: "RPC_ERROR", message: body.error?.message || `Solana RPC HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
+        return { verified: false, status: "KEY_REJECTED", balanceUsd: null, exchangeCode: "RPC_ERROR", message: body.error?.message || `Solana${envTag} RPC HTTP ${r.status}`, latencyMs: Date.now() - t0, endpointHost: host };
       }
 
       default: {
@@ -964,4 +981,156 @@ export async function verifyExchangeCredentialsLive(
       endpointHost: exchangeId,
     };
   }
+}
+
+export interface DexRoutePreviewItem {
+  pair: string;
+  outAmountUi: number;
+  effectivePrice: number;
+  priceImpactPct: number;
+  routeLabels: string[];
+  latencyMs: number;
+  status: "LIVE" | "ERROR";
+}
+
+export interface DexRoutePreviewReport {
+  checkedAt: string;
+  quotes: DexRoutePreviewItem[];
+  meteoraPool: {
+    pair: string;
+    price: number;
+    tvlUsd: number;
+    aprPct: number;
+    feeBps: number;
+  } | null;
+  solanaDevnet: {
+    rpcHost: string;
+    slot: number | null;
+    latencyMs: number;
+    status: "ONLINE" | "ERROR";
+  };
+}
+
+export async function previewDexRouteLive(): Promise<DexRoutePreviewReport> {
+  const jupSpecs = [
+    {
+      pair: "SOL -> USDC",
+      inMint: "So11111111111111111111111111111111111111112",
+      outMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      inDec: 9,
+      outDec: 6,
+    },
+    {
+      pair: "SOL -> JitoSOL",
+      inMint: "So11111111111111111111111111111111111111112",
+      outMint: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
+      inDec: 9,
+      outDec: 9,
+    },
+    {
+      pair: "SOL -> NVDAx",
+      inMint: "So11111111111111111111111111111111111111112",
+      outMint: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      inDec: 9,
+      outDec: 8,
+    },
+  ];
+
+  const quotes: DexRoutePreviewItem[] = [];
+  let meteoraPool: DexRoutePreviewReport["meteoraPool"] = null;
+  let solanaDevnet: DexRoutePreviewReport["solanaDevnet"] = {
+    rpcHost: "api.devnet.solana.com",
+    slot: null,
+    latencyMs: 0,
+    status: "ERROR",
+  };
+
+  await Promise.allSettled([
+    ...jupSpecs.map(async (spec) => {
+      const t0 = Date.now();
+      try {
+        const rawAmt = 10 ** spec.inDec;
+        const r = await fetch(
+          `https://lite-api.jup.ag/swap/v1/quote?inputMint=${spec.inMint}&outputMint=${spec.outMint}&amount=${rawAmt}&slippageBps=50`,
+          { signal: AbortSignal.timeout(5000) }
+        );
+        const ms = Date.now() - t0;
+        if (!r.ok) {
+          quotes.push({ pair: spec.pair, outAmountUi: 0, effectivePrice: 0, priceImpactPct: 0, routeLabels: [], latencyMs: ms, status: "ERROR" });
+          return;
+        }
+        const json = (await r.json()) as {
+          outAmount?: string;
+          priceImpactPct?: string;
+          routePlan?: Array<{ swapInfo?: { label?: string } }>;
+        };
+        const outUi = Number(json.outAmount || 0) / 10 ** spec.outDec;
+        const labels = Array.from(
+          new Set((json.routePlan || []).map((x) => x.swapInfo?.label).filter((x): x is string => Boolean(x)))
+        );
+        quotes.push({
+          pair: spec.pair,
+          outAmountUi: roundN(outUi, 6),
+          effectivePrice: roundN(outUi, 6),
+          priceImpactPct: roundN(Number(json.priceImpactPct || 0) * 100, 4),
+          routeLabels: labels,
+          latencyMs: ms,
+          status: outUi > 0 ? "LIVE" : "ERROR",
+        });
+      } catch {
+        quotes.push({ pair: spec.pair, outAmountUi: 0, effectivePrice: 0, priceImpactPct: 0, routeLabels: [], latencyMs: Date.now() - t0, status: "ERROR" });
+      }
+    }),
+    (async () => {
+      const r = await fetch("https://dlmm.datapi.meteora.ag/pools?page=1&page_size=1&query=SOL-USDC", {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!r.ok) return;
+      const json = (await r.json()) as { data?: Array<Record<string, unknown>> };
+      const p = json.data?.[0];
+      if (!p) return;
+      const cfg = (p.pool_config || {}) as Record<string, unknown>;
+      meteoraPool = {
+        pair: String(p.name || "SOL-USDC"),
+        price: roundN(Number(p.current_price || 0), 4),
+        tvlUsd: roundN(Number(p.tvl || 0), 2),
+        aprPct: roundN(Number(p.apr || 0) * 100, 2),
+        feeBps: roundN(Number(cfg.base_fee_pct || 0) * 100, 2),
+      };
+    })(),
+    (async () => {
+      const urls = ["https://api.devnet.solana.com", "https://solana-devnet.rpc.publicnode.com"];
+      for (const u of urls) {
+        const t0 = Date.now();
+        try {
+          const r = await fetch(u, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getSlot" }),
+            signal: AbortSignal.timeout(4500),
+          });
+          if (!r.ok) continue;
+          const j = (await r.json()) as { result?: number };
+          if (typeof j.result === "number") {
+            solanaDevnet = {
+              rpcHost: new URL(u).hostname,
+              slot: j.result,
+              latencyMs: Date.now() - t0,
+              status: "ONLINE",
+            };
+            return;
+          }
+        } catch {
+          // try fallback
+        }
+      }
+    })(),
+  ]);
+
+  return {
+    checkedAt: new Date().toISOString(),
+    quotes,
+    meteoraPool,
+    solanaDevnet,
+  };
 }

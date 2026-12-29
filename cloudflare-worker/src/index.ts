@@ -15,6 +15,7 @@ import {
   verifyPasswordPbkdf2,
 } from "../../src/lib/security/crypto";
 import {
+  previewDexRouteLive,
   probeAllExchangesPublicConnectivity,
   verifyExchangeCredentialsLive,
 } from "./exchange-connectors";
@@ -1206,12 +1207,28 @@ const worker = {
         );
       }
 
+      if (path === "/api/dex/route-preview" && request.method === "GET") {
+        const preview = await previewDexRouteLive();
+        return jsonResponse(
+          {
+            ...preview,
+            executionRuntime: "cloudflare-workers",
+            cfColo,
+            vercelCpuSeconds: 0,
+          },
+          200,
+          cfColo,
+          "public, max-age=15, s-maxage=30"
+        );
+      }
+
       if (path === "/api/exchanges/test" && request.method === "POST") {
         const session = await requireAuthSession(request, env);
         if (!session) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
         const body = (await request.json().catch(() => ({}))) as {
           exchangeId?: string;
           authMode?: "PUBLIC_LIVE_FEED" | "AUTHENTICATED_API_KEY";
+          environment?: "MAINNET" | "TESTNET";
           apiKey?: string;
           apiSecret?: string;
           passphrase?: string;
@@ -1219,6 +1236,8 @@ const worker = {
         const exchangeId = String(body.exchangeId || "").trim().toLowerCase();
         const authMode =
           body.authMode === "AUTHENTICATED_API_KEY" ? "AUTHENTICATED_API_KEY" : "PUBLIC_LIVE_FEED";
+        const environment: "MAINNET" | "TESTNET" =
+          body.environment === "TESTNET" ? "TESTNET" : "MAINNET";
         const result = await verifyExchangeCredentialsLive(
           exchangeId,
           {
@@ -1226,10 +1245,11 @@ const worker = {
             apiSecret: body.apiSecret,
             passphrase: body.passphrase,
           },
-          authMode
+          authMode,
+          environment
         );
         return jsonResponse(
-          { ...result, exchangeId, authMode, executionRuntime: "cloudflare-workers", cfColo },
+          { ...result, exchangeId, authMode, environment, executionRuntime: "cloudflare-workers", cfColo },
           200,
           cfColo
         );
@@ -1284,10 +1304,11 @@ const worker = {
           exchangeId?: string;
           label?: string;
           authMode?: "PUBLIC_LIVE_FEED" | "AUTHENTICATED_API_KEY";
+          environment?: "MAINNET" | "TESTNET";
           apiKey?: string;
           apiSecret?: string;
           passphrase?: string;
-          permissions?: { read?: boolean; spot?: boolean; futures?: boolean; withdrawDisabled?: boolean };
+          permissions?: { read?: boolean; spot?: boolean; futures?: boolean; withdrawDisabled?: boolean; environment?: "MAINNET" | "TESTNET" };
         };
         const exchangeId = String(body.exchangeId || "").trim().toLowerCase();
         const spec = EXCHANGE_BY_ID.get(exchangeId);
@@ -1295,6 +1316,8 @@ const worker = {
 
         const authMode =
           body.authMode === "AUTHENTICATED_API_KEY" ? "AUTHENTICATED_API_KEY" : "PUBLIC_LIVE_FEED";
+        const environment: "MAINNET" | "TESTNET" =
+          body.environment === "TESTNET" ? "TESTNET" : "MAINNET";
         const apiKey = (body.apiKey || "").trim();
         const apiSecret = (body.apiSecret || "").trim();
         const passphrase = (body.passphrase || "").trim();
@@ -1322,7 +1345,8 @@ const worker = {
         const verify = await verifyExchangeCredentialsLive(
           exchangeId,
           { apiKey, apiSecret, passphrase },
-          authMode
+          authMode,
+          environment
         );
         if (authMode === "AUTHENTICATED_API_KEY" && !verify.verified) {
           return jsonResponse(
@@ -1341,6 +1365,7 @@ const worker = {
           {
             exchangeId,
             authMode,
+            environment,
             apiKey,
             apiSecret,
             passphrase,
@@ -1349,13 +1374,14 @@ const worker = {
           vaultKey
         );
         const id = `bnd_${randomHex(6)}`;
-        const label = (body.label || `${spec.name} ${authMode === "PUBLIC_LIVE_FEED" ? "Market Sync" : "API"}`).trim().slice(0, 80);
+        const label = (body.label || `${spec.name} ${authMode === "PUBLIC_LIVE_FEED" ? "Market Sync" : environment === "TESTNET" ? "Testnet API" : "API"}`).trim().slice(0, 80);
         const masked = authMode === "PUBLIC_LIVE_FEED" ? "PUBLIC_FEED" : maskApiKey(apiKey);
         const perms = {
           read: body.permissions?.read !== false,
           spot: Boolean(body.permissions?.spot ?? spec.supportsSpot),
           futures: Boolean(body.permissions?.futures ?? false),
           withdrawDisabled: true,
+          environment,
         };
         const status = verify.verified ? verify.status : "PUBLIC_CONNECTED";
 
@@ -1620,26 +1646,71 @@ const worker = {
         const session = await requireAuthSession(request, env);
         if (!session) return jsonResponse({ error: "Unauthorized" }, 401, cfColo);
         const botId = decodeURIComponent(botItemMatch[1]);
-        const body = (await request.json().catch(() => ({}))) as { status?: string };
-        const nextStatus = body.status === "ACTIVE" || body.status === "PAUSED" || body.status === "STOPPED" ? body.status : null;
-        if (!nextStatus) {
+        const body = (await request.json().catch(() => ({}))) as {
+          status?: string;
+          bindingId?: string | null;
+        };
+        const hasStatus = typeof body.status === "string";
+        const hasBinding = Object.prototype.hasOwnProperty.call(body, "bindingId");
+        const nextStatus =
+          body.status === "ACTIVE" || body.status === "PAUSED" || body.status === "STOPPED"
+            ? body.status
+            : null;
+        if (hasStatus && !nextStatus) {
           return jsonResponse({ error: "status must be ACTIVE, PAUSED, or STOPPED." }, 400, cfColo);
         }
+        if (!hasStatus && !hasBinding) {
+          return jsonResponse({ error: "Provide status or bindingId to update." }, 400, cfColo);
+        }
+
         const sql = getSql(env);
-        const updated = (await sql`
-          UPDATE vetodesk_bot_deployments
-          SET status = ${nextStatus}, updated_at = NOW()
-          WHERE id = ${botId} AND user_id = ${session.user.id}
-          RETURNING id, status, strategy_name
-        `) as Array<{ id: string; status: string; strategy_name: string }>;
+        let nextBindingId: string | null = null;
+        let boundExchangeName = "Paper Engine (Unbound)";
+        if (hasBinding && body.bindingId) {
+          const own = (await sql`
+            SELECT id, exchange_name
+            FROM vetodesk_exchange_bindings
+            WHERE id = ${String(body.bindingId).trim()} AND user_id = ${session.user.id}
+            LIMIT 1
+          `) as unknown as Array<{ id: string; exchange_name: string }>;
+          if (own.length === 0) {
+            return jsonResponse({ error: "Selected exchange binding not found." }, 400, cfColo);
+          }
+          nextBindingId = own[0].id;
+          boundExchangeName = own[0].exchange_name;
+        }
+
+        const updated = (hasStatus && hasBinding
+          ? await sql`
+              UPDATE vetodesk_bot_deployments
+              SET status = ${nextStatus}, binding_id = ${nextBindingId}, updated_at = NOW()
+              WHERE id = ${botId} AND user_id = ${session.user.id}
+              RETURNING id, status, binding_id, strategy_name
+            `
+          : hasBinding
+            ? await sql`
+                UPDATE vetodesk_bot_deployments
+                SET binding_id = ${nextBindingId}, updated_at = NOW()
+                WHERE id = ${botId} AND user_id = ${session.user.id}
+                RETURNING id, status, binding_id, strategy_name
+              `
+            : await sql`
+                UPDATE vetodesk_bot_deployments
+                SET status = ${nextStatus}, updated_at = NOW()
+                WHERE id = ${botId} AND user_id = ${session.user.id}
+                RETURNING id, status, binding_id, strategy_name
+              `) as unknown as Array<{ id: string; status: string; binding_id: string | null; strategy_name: string }>;
+
         if (updated.length === 0) return jsonResponse({ error: "Bot deployment not found." }, 404, cfColo);
         await recordNeonAuditEvent(env, {
           userId: session.user.id,
-          eventType: "BOT_STATUS_CHANGED",
+          eventType: hasBinding && !hasStatus ? "BOT_VENUE_BOUND" : "BOT_UPDATED",
           actor: session.user.username,
-          detail: `Bot ${updated[0].strategy_name} set to ${nextStatus}.`,
+          detail: hasBinding
+            ? `Bot ${updated[0].strategy_name} bound to ${boundExchangeName} (status=${updated[0].status}).`
+            : `Bot ${updated[0].strategy_name} set to ${updated[0].status}.`,
         });
-        return jsonResponse({ bot: updated[0] }, 200, cfColo);
+        return jsonResponse({ bot: updated[0], exchangeName: hasBinding ? boundExchangeName : undefined }, 200, cfColo);
       }
 
       if (botItemMatch && request.method === "DELETE") {

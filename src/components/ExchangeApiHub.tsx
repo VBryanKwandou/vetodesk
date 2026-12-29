@@ -72,12 +72,38 @@ interface SavedBinding {
   label: string;
   authMode: "PUBLIC_LIVE_FEED" | "AUTHENTICATED_API_KEY";
   apiKeyMasked: string;
-  permissions: { read?: boolean; spot?: boolean; futures?: boolean; withdrawDisabled?: boolean };
+  permissions: { read?: boolean; spot?: boolean; futures?: boolean; withdrawDisabled?: boolean; environment?: "MAINNET" | "TESTNET" };
   status: string;
   lastBalanceUsd: number | null;
   lastVerifiedAt: string | null;
   lastMessage: string | null;
   createdAt: string;
+}
+
+interface DexRoutePreviewData {
+  checkedAt: string;
+  quotes: Array<{
+    pair: string;
+    outAmountUi: number;
+    effectivePrice: number;
+    priceImpactPct: number;
+    routeLabels: string[];
+    latencyMs: number;
+    status: "LIVE" | "ERROR";
+  }>;
+  meteoraPool: {
+    pair: string;
+    price: number;
+    tvlUsd: number;
+    aprPct: number;
+    feeBps: number;
+  } | null;
+  solanaDevnet: {
+    rpcHost: string;
+    slot: number | null;
+    latencyMs: number;
+    status: "ONLINE" | "ERROR";
+  };
 }
 
 interface BotDeployment {
@@ -135,6 +161,9 @@ export function ExchangeApiHub() {
   const [bindMode, setBindMode] = useState<"AUTHENTICATED_API_KEY" | "PUBLIC_LIVE_FEED">(
     "AUTHENTICATED_API_KEY"
   );
+  const [bindEnv, setBindEnv] = useState<"MAINNET" | "TESTNET">("TESTNET");
+  const [dexPreview, setDexPreview] = useState<DexRoutePreviewData | null>(null);
+  const [dexLoading, setDexLoading] = useState(false);
   const [bindLabel, setBindLabel] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
@@ -188,10 +217,23 @@ export function ExchangeApiHub() {
     }
   }, [token]);
 
+  const loadDexPreview = useCallback(async () => {
+    setDexLoading(true);
+    try {
+      const res = await apiFetch<DexRoutePreviewData>("/api/dex/route-preview");
+      if (res.ok && res.data?.quotes) {
+        setDexPreview(res.data);
+      }
+    } finally {
+      setDexLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadConnectivity();
     loadUserRecords();
-  }, [loadConnectivity, loadUserRecords]);
+    loadDexPreview();
+  }, [loadConnectivity, loadUserRecords, loadDexPreview]);
 
   const probeMap = useMemo(() => {
     const m = new Map<string, ConnectivityRow>();
@@ -239,6 +281,7 @@ export function ExchangeApiHub() {
           body: JSON.stringify({
             exchangeId: modalExchange.id,
             authMode: bindMode,
+            environment: bindEnv,
             apiKey,
             apiSecret,
             passphrase,
@@ -278,6 +321,7 @@ export function ExchangeApiHub() {
             exchangeId: modalExchange.id,
             label: bindLabel,
             authMode: bindMode,
+            environment: bindEnv,
             apiKey,
             apiSecret,
             passphrase,
@@ -286,6 +330,7 @@ export function ExchangeApiHub() {
               spot: permSpot,
               futures: permFutures,
               withdrawDisabled: withdrawConfirmed,
+              environment: bindEnv,
             },
           }),
         },
@@ -304,6 +349,21 @@ export function ExchangeApiHub() {
       refreshNeonHealth();
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRebindBotVenue = async (botId: string, nextBindingId: string) => {
+    if (!token) return;
+    const res = await apiFetch(
+      `/api/bots/configs/${encodeURIComponent(botId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ bindingId: nextBindingId || null }),
+      },
+      token
+    );
+    if (res.ok) {
+      await loadUserRecords();
     }
   };
 
@@ -391,7 +451,7 @@ export function ExchangeApiHub() {
             className="font-mono text-[10px] font-bold uppercase tracking-widest"
             style={{ color: "var(--action-primary)" }}
           >
-            APOLLOBOT-PARITY API HUB // AES-256-GCM NEON VAULT
+            APOLLOBOT-PARITY API HUB · AES-256-GCM NEON VAULT
           </p>
           <h2 className="mt-1 font-display text-2xl font-bold">
             Universal Exchange API Management ({counts.all} Venues)
@@ -651,6 +711,72 @@ export function ExchangeApiHub() {
         })}
       </div>
 
+      {/* Live DEX Route & Swap Quote Tester (Jupiter v1 + Meteora DLMM + Solana Devnet) */}
+      <section className="ledger-card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3.5" style={{ borderColor: "var(--border-hairline)" }}>
+          <div className="flex items-center gap-2">
+            <Activity className="h-4 w-4" style={{ color: "var(--data-cleared)" }} />
+            <h3 className="font-display text-base font-bold">
+              Live Solana DEX Route &amp; Swap Quote Preview
+            </h3>
+          </div>
+          <div className="flex items-center gap-2">
+            {dexPreview?.solanaDevnet && (
+              <span
+                className="rounded px-2 py-0.5 font-mono text-[10px] font-bold"
+                style={{
+                  backgroundColor: dexPreview.solanaDevnet.status === "ONLINE" ? "var(--data-cleared-bg)" : "var(--data-rejected-bg)",
+                  color: dexPreview.solanaDevnet.status === "ONLINE" ? "var(--data-cleared)" : "var(--data-rejected)",
+                }}
+              >
+                Devnet Slot {dexPreview.solanaDevnet.slot ? dexPreview.solanaDevnet.slot.toLocaleString("en-US") : "-"} ({dexPreview.solanaDevnet.latencyMs}ms)
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={dexLoading}
+              onClick={loadDexPreview}
+              className="btn-secondary inline-flex items-center gap-1 px-2.5 py-1 font-mono text-[10px]"
+            >
+              <RefreshCw className={`h-3 w-3 ${dexLoading ? "animate-spin" : ""}`} />
+              <span>Quote Live</span>
+            </button>
+          </div>
+        </div>
+        <div className="grid gap-3 p-4 font-mono text-xs sm:grid-cols-2 lg:grid-cols-4">
+          {(dexPreview?.quotes ?? []).map((q) => (
+            <div key={q.pair} className="ledger-sunken p-3">
+              <div className="flex items-center justify-between text-[10px]">
+                <span style={{ color: "var(--ink-muted)" }}>{q.pair} (1 SOL)</span>
+                <span style={{ color: q.status === "LIVE" ? "var(--data-cleared)" : "var(--data-rejected)" }}>
+                  {q.status} · {q.latencyMs}ms
+                </span>
+              </div>
+              <strong className="mt-1 block text-sm tabular-nums">
+                {q.outAmountUi > 0 ? q.outAmountUi.toFixed(q.outAmountUi > 10 ? 4 : 6) : "-"}
+              </strong>
+              <span className="mt-0.5 block truncate text-[10px]" style={{ color: "var(--ink-muted)" }}>
+                Route: {q.routeLabels.join(" + ") || "Jupiter v1"} · Impact {q.priceImpactPct}%
+              </span>
+            </div>
+          ))}
+          {dexPreview?.meteoraPool && (
+            <div className="ledger-sunken p-3">
+              <div className="flex items-center justify-between text-[10px]">
+                <span style={{ color: "var(--ink-muted)" }}>Meteora {dexPreview.meteoraPool.pair}</span>
+                <span style={{ color: "var(--data-cleared)" }}>LIVE</span>
+              </div>
+              <strong className="mt-1 block text-sm tabular-nums" style={{ color: "var(--data-cleared)" }}>
+                {dexPreview.meteoraPool.aprPct.toFixed(1)}% APR
+              </strong>
+              <span className="mt-0.5 block text-[10px]" style={{ color: "var(--ink-muted)" }}>
+                TVL ${(dexPreview.meteoraPool.tvlUsd / 1e6).toFixed(2)}M · Fee {dexPreview.meteoraPool.feeBps} bps
+              </span>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* Saved Exchange Bindings (Neon Postgres) */}
       <section className="ledger-card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3.5" style={{ borderColor: "var(--border-hairline)" }}>
@@ -693,7 +819,17 @@ export function ExchangeApiHub() {
                   <tr key={b.id}>
                     <td className="px-4 py-3 font-bold">{b.exchangeName}</td>
                     <td className="px-4 py-3">{b.label}</td>
-                    <td className="px-4 py-3 text-[11px]">{b.authMode}</td>
+                    <td className="px-4 py-3 text-[11px]">
+                      {b.authMode}
+                      {b.permissions?.environment === "TESTNET" && (
+                        <span
+                          className="ml-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold"
+                          style={{ backgroundColor: "var(--data-challenged-bg)", color: "var(--data-challenged)" }}
+                        >
+                          TESTNET
+                        </span>
+                      )}
+                    </td>
                     <td className="px-4 py-3">{b.apiKeyMasked}</td>
                     <td className="px-4 py-3">
                       <span
@@ -790,7 +926,26 @@ export function ExchangeApiHub() {
                       <span className="block font-sans text-xs font-semibold">{bot.strategyName}</span>
                       <span className="text-[10px]" style={{ color: "var(--ink-muted)" }}>{bot.strategyId}</span>
                     </td>
-                    <td className="px-4 py-3">{bot.exchangeName}</td>
+                    <td className="px-4 py-3">
+                      <select
+                        aria-label={`Assign exchange for ${bot.strategyName}`}
+                        value={bot.bindingId ?? ""}
+                        onChange={(e) => handleRebindBotVenue(bot.id, e.target.value)}
+                        className="rounded border px-2 py-1 text-[11px]"
+                        style={{
+                          backgroundColor: "var(--bg-sunken)",
+                          borderColor: bot.bindingId ? "var(--data-cleared)" : "var(--border-hairline)",
+                          color: "var(--ink-primary)",
+                        }}
+                      >
+                        <option value="">Paper Engine (Unbound)</option>
+                        {bindings.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.exchangeName} ({b.permissions?.environment === "TESTNET" ? "Testnet" : "Live"})
+                          </option>
+                        ))}
+                      </select>
+                    </td>
                     <td className="px-4 py-3">
                       {bot.method} · {bot.pair} ({bot.timeframe})
                     </td>
@@ -853,7 +1008,7 @@ export function ExchangeApiHub() {
               <div className="flex items-start justify-between gap-3 border-b pb-3" style={{ borderColor: "var(--border-hairline)" }}>
                 <div>
                   <p className="font-mono text-[10px] font-bold uppercase" style={{ color: "var(--action-primary)" }}>
-                    BIND EXCHANGE API // {modalExchange.authMethod}
+                    BIND EXCHANGE API · {modalExchange.authMethod}
                   </p>
                   <h3 className="font-display text-lg font-bold">{modalExchange.name}</h3>
                   <p className="font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
@@ -900,6 +1055,25 @@ export function ExchangeApiHub() {
                     Zero key needed (Paper mode)
                   </span>
                 </button>
+              </div>
+
+              {/* Environment Selector: Mainnet vs Testnet/Demo */}
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {(["TESTNET", "MAINNET"] as const).map((envOpt) => (
+                  <button
+                    key={envOpt}
+                    type="button"
+                    onClick={() => setBindEnv(envOpt)}
+                    className="rounded border px-3 py-1.5 font-mono text-[11px] font-bold transition-colors"
+                    style={{
+                      borderColor: bindEnv === envOpt ? "var(--data-cleared)" : "var(--border-hairline)",
+                      backgroundColor: bindEnv === envOpt ? "var(--data-cleared-bg)" : "var(--bg-surface)",
+                      color: bindEnv === envOpt ? "var(--data-cleared)" : "var(--ink-muted)",
+                    }}
+                  >
+                    {envOpt === "TESTNET" ? "TESTNET / DEMO (Safe)" : "MAINNET (Live API)"}
+                  </button>
+                ))}
               </div>
 
               {/* Security Checklist */}
